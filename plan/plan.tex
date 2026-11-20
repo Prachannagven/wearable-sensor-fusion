@@ -1,0 +1,119 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=0.82in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{enumitem}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[hidelinks]{hyperref}
+\definecolor{navy}{HTML}{183B57}
+\definecolor{pale}{HTML}{EEF4F7}
+\setlist[itemize]{noitemsep,topsep=3pt,leftmargin=1.4em}
+\setlist[enumerate]{itemsep=3pt,topsep=3pt,leftmargin=1.5em}
+\newcommand{\sect}[1]{\section{#1}}
+\title{\vspace{-1cm}\textbf{Wearable Safety and Human Activity Monitoring System}\\[4pt]\large Project Plan and Implementation}
+\author{STM32F4-based embedded systems project}
+\date{}
+\begin{document}
+\maketitle
+\vspace{-0.8cm}
+
+\sect{Aim and Scope}
+We plan to build a wearable device using the STM32F4 to track movement, count steps, measure heart rate, identify activities and detect falls. We want to distinguish seven states: \emph{standing still, walking forward, walking backward, walking upstairs, walking downstairs, running and fallen down}. We will start with a simple threshold-based approach and tune it using data collected during testing. For walking direction and stairs, we will check how consistently the MPU6050 readings differ between activities before deciding on the final rules.
+
+We will also use GPS readings to plot the route taken by the wearer on a connected laptop.
+
+\sect{Hardware Components}
+\begin{tabularx}{\linewidth}{@{}p{0.30\linewidth}X@{}}
+\toprule
+\textbf{Component} & \textbf{Function}\\ \midrule
+STM32F4 & We will read the sensors, filter data, calculate features, count steps, classify activities and send readings to the laptop.\\
+MPU6050 (6-axis IMU) & We will read acceleration and angular velocity along all three axes over I\textsuperscript{2}C.\\
+MAX30102 & We will use its red and infrared readings to estimate heart rate and, if feasible, SpO\textsubscript{2}.\\
+GPS module (e.g., NEO-6M) & We will read GPS coordinates and fix status over UART for route plotting.\\
+OLED display & We will show the current heart rate (BPM) and total step count.\\
+Buzzer (optional) & We can sound an alert when a fall is detected.\\
+Laptop via USB/UART & We will display activity, sensor plots, GPS trajectory and fall alerts, and can save data for testing.\\ \bottomrule
+\end{tabularx}
+
+We will leave out the GSM module and SMS alerts for now. The wearable will not store readings permanently; we will send them to the laptop and use short RAM buffers on the STM32 for processing.
+
+\sect{Data Acquisition, Calibration and Preprocessing}
+\begin{enumerate}
+\item \textbf{MPU calibration:} At startup, we will keep the device still for about \textbf{5 seconds} and collect around 500 samples at 100 Hz. We will average the gyroscope readings to find its offset on each axis and subtract these offsets from later readings. We will also record the accelerometer reading while stationary as our starting orientation reference. If we change how the device is mounted, we can recalibrate it.
+\item \textbf{Direct IMU outputs:} We will read $a_x,a_y,a_z$ and $\omega_x,\omega_y,\omega_z$ from the MPU6050 and enable its digital low-pass filter (DLPF). The chip also has a Digital Motion Processor (DMP) and motion-detection features. Although some DMP firmware supports step-related processing, we will calculate steps and orientation on the STM32 itself, so we can see and adjust the algorithm.
+\item \textbf{Software filtering:} We will smooth acceleration and gyroscope readings using a moving average of \textbf{5 samples}. If we see occasional outliers, we can try a 3-point median filter. For fall detection, we will keep a separate raw or lightly filtered acceleration reading so that sudden impacts are not smoothed out.
+\item \textbf{Pulse and GPS:} We will estimate BPM from pulse peaks over a rolling window of about 10 seconds and ignore readings when contact is poor. We will also parse the GPS coordinates and fix status before sending them to the laptop.
+\end{enumerate}
+
+\sect{Features We Will Extract}
+We will focus on four main features:
+\begin{enumerate}
+\item \textbf{Jerk:} We will calculate how quickly the total acceleration changes: $J[k]\approx (A[k]-A[k-1])/\Delta t$, where $A[k]=\sqrt{a_x^2+a_y^2+a_z^2}$. This helps us detect sudden movements and impacts.
+\item \textbf{Orientation change:} We will estimate how much the device has tilted from its calibrated starting position using the accelerometer and gyroscope. We will mainly use tilt, rather than trying to estimate an absolute heading.
+\item \textbf{Step cadence:} We will count acceleration peaks that resemble steps, leaving a minimum gap between accepted peaks to avoid double counting. From this, we will calculate steps per minute and total steps.
+\item \textbf{Average heart rate:} We will average the BPM readings from the MAX30102 over a short window and show the result on the OLED and laptop.
+\end{enumerate}
+For fall detection, we will also check the largest acceleration and angular-rate peaks and whether the wearer stays still immediately afterward. These all come from the same MPU6050 readings.
+
+\sect{Rule-Based Classification and Fall Detection}
+\textbf{Activity classification:} We will calculate the features over windows of around 1--2 seconds. Very little movement and almost no detected steps will indicate \emph{standing still}. Regular peaks at a moderate cadence will indicate \emph{walking}, while faster steps and stronger acceleration will indicate \emph{running}. We will then test forward/backward walking and going up/down stairs with the device mounted in the same position each time. If their patterns are distinct enough, we will add separate threshold rules; otherwise we will keep them under a general walking label.
+
+\textbf{Fall detection:} We will first check for an acceleration or jerk peak above a set threshold. If we detect one, we will check whether there was also a large tilt or rotation, followed by very little movement for about 2--3 seconds. When these conditions occur together, we will trigger the buzzer and show a fall alert on the laptop. We will include a way to dismiss an alert and record whether it was false.
+
+\textbf{Choosing thresholds and checking false alarms:} We will record trials of standing, walking, running, sitting down, climbing stairs and safely simulated falls. We will compare acceleration peaks, jerk, tilt and cadence between these activities, then set thresholds based on the values we observe. We will retest using separate trials and count both false alarms and missed falls. We will also deliberately test quick sitting, bending and jumping to see whether they accidentally trigger the alarm.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\footnotesize, >=Latex,
+box/.style={draw=navy,rounded corners=2pt,fill=pale,align=center,text width=41mm,minimum height=8mm},
+dec/.style={draw=navy,diamond,aspect=2.6,fill=white,align=center,inner sep=1pt,text width=28mm},
+arr/.style={->,thick,draw=navy}]
+\node[box] (input) {IMU + pulse samples};
+\node[box,below=6mm of input] (features) {Filter readings; calculate jerk, tilt, cadence and BPM};
+\node[dec,below=8mm of features] (impact) {Impact / jerk threshold crossed?};
+\node[box,below left=14mm and 22mm of impact] (activity) {Classify: still / walk / run; test walking direction};
+\node[dec,below right=14mm and 22mm of impact] (verify) {Tilt / rotation and post-event inactivity?};
+\node[box,below=14mm of verify] (alert) {Fall alert: buzzer + laptop warning; allow dismissal};
+\node[box,below=14mm of activity] (output) {Update live classification, step count and telemetry};
+
+\draw[arr] (input) -- (features);
+\draw[arr] (features) -- (impact);
+\draw[arr] (impact.west) -| node[pos=0.25, above] {No} (activity.north);
+\draw[arr] (impact.east) -| node[pos=0.25, above] {Yes} (verify.north);
+\draw[arr] (verify.west) -| node[pos=0.25, above] {No} (activity.east);
+\draw[arr] (verify) -- node[right] {Yes} (alert);
+\draw[arr] (activity) -- (output);
+\draw[arr] (alert.west) |- (output.east);
+\end{tikzpicture}
+\caption{Our threshold-based activity and fall detection flow.}
+\end{figure}
+
+\sect{Display and Laptop Telemetry}
+We will keep the \textbf{OLED} simple: it will show only \textbf{current BPM} and \textbf{total step count}. On the \textbf{laptop}, we will show the current activity, fall alerts, acceleration and gyro plots, jerk, tilt, cadence, and GPS route. We can also show SpO\textsubscript{2} if we implement it. We will send timestamped readings over USB serial or UART-to-USB and can save CSV files on the laptop for testing. We will not add onboard storage or cloud connectivity.
+
+\sect{Possible Pitfalls}
+\begin{itemize}
+\item \textbf{Ambiguous movement classes:} Forward/backward walking and going upstairs/downstairs may produce similar IMU patterns. We will mount the device consistently and compare repeated tests. If needed later, a barometer could help with detecting changes in height.
+\item \textbf{False falls:} Quick sitting, jumping or dropping the device could look like a fall. We will use the impact, tilt and inactivity checks together and test how often false alerts occur.
+\item \textbf{Pulse quality:} The MAX30102 readings may be noisy when the wearer moves or the sensor loses contact. We will check signal quality before updating BPM.
+\item \textbf{Orientation drift:} Gyroscope angles can drift over time. We will use the accelerometer to periodically correct our tilt estimate.
+\item \textbf{GPS and connectivity:} GPS may not get a fix indoors, so we will test route plotting outdoors. We will also show when GPS or laptop data is unavailable.
+\end{itemize}
+
+\sect{Stage-Wise Plan and Deliverables}
+\begin{tabularx}{\linewidth}{@{}p{0.17\linewidth}X@{}}
+\toprule
+\textbf{Stage} & \textbf{Demonstrable outcomes}\\ \midrule
+\textbf{1. Sensor integration} & We will get the MPU6050, MAX30102 and GPS working with the STM32F4, implement the initial filtering and calibration, and check each sensor independently. We will display BPM on the OLED and prepare the step-count field.\\[3pt]
+\textbf{2. Onboard step and fall detection} & We will implement step counting and cadence, calculate jerk and tilt, and build threshold rules for activity and fall detection. We will test falls and common false-alarm cases, then try to distinguish the remaining walking and stair activities.\\[3pt]
+\textbf{3. Offline laptop telemetry} & We will send readings to a laptop over serial and build a local dashboard showing sensor plots, activity, fall warnings and the GPS route. We will also add laptop-side CSV logging if useful for testing and prepare the final demonstration.\\ \bottomrule
+\end{tabularx}
+
+\vspace{5pt}\noindent\textbf{Final demonstration:} We will show the sensor readings, step counter, activity classification, fall alert and laptop dashboard, along with the test results we collected.
+
+\end{document}

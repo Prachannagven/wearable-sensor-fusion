@@ -60,5 +60,16 @@ build/
 # Python
 __pycache__
 
-# Test
+# Keil µVision build output and generated reports
+Objects/
+Listings/
+/cube-mx/project-pinmapping/MDK-ARM/project-pinmapping/
+*.build_log.htm
+Packs_*.htm
+
+# Keil µVision local window layouts
+*.uvguix
+*.uvguix.*
+*.uvgui
+*.uvgui.*
 

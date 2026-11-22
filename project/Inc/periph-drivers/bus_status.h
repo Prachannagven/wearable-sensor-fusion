@@ -1,0 +1,8 @@
+#ifndef PERIPH_BUS_STATUS_H
+#define PERIPH_BUS_STATUS_H
+typedef enum {
+    BUS_OK = 0, BUS_TIMEOUT = 1, BUS_NACK = 2, BUS_ERROR = 3,
+    BUS_ARBITRATION = 4, BUS_STUCK = 5, BUS_OVERRUN = 6,
+    BUS_INVALID = 7, BUS_WRONG_ID = 8, BUS_NOT_READY = 9
+} BusStatus;
+#endif

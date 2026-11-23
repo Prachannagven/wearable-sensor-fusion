@@ -1,9 +1,10 @@
+#include "board_config.h"
 #include "periph-drivers/rcc.h"
 #include "periph-drivers/gpio.h"
 #include "periph-drivers/i2c.h"
 #include "periph-drivers/spi.h"
 #include "periph-drivers/uart.h"
-#include "sensor-drivers/mpu6050.h"
+#include "sensor-drivers/mpu9250.h"
 #include "sensor-drivers/bmp280.h"
 #include "sensor-drivers/max30100.h"
 #include "sensor-drivers/neo6m.h"
@@ -13,13 +14,13 @@
 
 #include <stdio.h>
 
-static I2C_Bus_t     g_i2c2;     /* MPU-92/65 + HW-611 (BMP280) */
-static I2C_Bus_t     g_i2c3;     /* MAX30100 / MAX30102 */
-static SPI_Bus_t     g_spi2;     /* NFP1315-51A OLED */
+static I2C_Bus_t     g_i2c2;     /* HW-611 (BMP280) */
+static I2C_Bus_t     g_i2c3;     /* MAX30100 / MAX30102 + OLED */
+static SPI_Bus_t     g_spi2;     /* MPU-9250 */
 static UART_Port_t   g_uart2;    /* GY-GPS6MV2 (9600 baud) */
 static UART_Port_t   g_uart3;    /* Laptop debug/telemetry console (115200 baud) */
 
-static MPU9265_Handle_t g_mpu;
+static MPU9250_Handle_t g_mpu;
 static BMP280_Handle_t  g_bmp;
 static MAX3010X_Handle_t g_max;
 static GPS_Handle_t     g_gps;
@@ -42,18 +43,11 @@ void USART2_IRQHandler(void) {
     GPS_UART_IdleCallback(&g_gps);
 }
 
-/* DMA1 Stream 6 = USART2_TX, Stream 5 = USART2_RX, Stream 3 = USART3_TX, Stream 4 = SPI2_TX */
+/* DMA1 Stream 6 = USART2_TX, Stream 5 = USART2_RX, Stream 3 = USART3_TX */
 void DMA1_Stream3_IRQHandler(void) {
     if ((DMA1->LISR & DMA_LISR_TCIF3) != 0U) {
         DMA1->LIFCR = DMA_LIFCR_CTCIF3;
         Telemetry_TxCpltCallback(&g_telem);
-    }
-}
-
-void DMA1_Stream4_IRQHandler(void) {
-    if ((DMA1->HISR & DMA_HISR_TCIF4) != 0U) {
-        DMA1->HIFCR = DMA_HIFCR_CTCIF4;
-        OLED_DMA_TxCpltCallback(&g_oled);
     }
 }
 
@@ -88,22 +82,22 @@ int main(void) {
     SysTick_1ms_Init();
     discovery_board_io_init();
 
-    UART_PortCfg_t u3_cfg = {USART3, 115200U, MCU_APB1_HZ, 100U};
+    UART_PortCfg_t u3_cfg = {BOARD_CONSOLE_UART, 115200U, MCU_APB1_HZ, 100U};
     (void)UART_Port_Init(&g_uart3, &u3_cfg);
     (void)Telemetry_Init(&g_telem, &g_uart3, DMA1_Stream3, 4U, TELEM_MODE_CSV);
 
     log_line("\r\n=== STM32F407 Bare-Metal Wearable Bring-Up ===\r\n");
 
-    I2C_BusCfg_t i2c2_cfg = {I2C2, 400000U, 50U};
-    I2C_BusCfg_t i2c3_cfg = {I2C3, 400000U, 50U};
+    I2C_BusCfg_t i2c2_cfg = {BOARD_BAROMETER_I2C, 400000U, 50U};
+    I2C_BusCfg_t i2c3_cfg = {BOARD_PPG_DISPLAY_I2C, 400000U, 50U};
     (void)I2C_Bus_Init(&g_i2c2, &i2c2_cfg);
     (void)I2C_Bus_Init(&g_i2c3, &i2c3_cfg);
 
-    SPI_BusCfg_t spi2_cfg = {SPI2, SPI_CR1_BR_2, 50U}; /* 42 MHz / 8 = 5.25 MHz */
-    (void)SPI_Bus_Init(&g_spi2, &spi2_cfg);
-
-    /* 1. OLED NFP1315-51A on SPI2: CS=PB12, DC=PD10, RES=PD11 */
-    Sensor_Status_t st_oled = OLED_Init(&g_oled, &g_spi2, GPIOB, (1U << 12), GPIOD, (1U << 10), GPIOD, (1U << 11));
+    /* OLED uses the same I2C3 bus as the PPG sensor. */
+    Sensor_Status_t st_oled = OLED_Init(&g_oled, &g_i2c3, OLED_I2C_ADDR_3C, NULL, 0U);
+    if (st_oled != SENSOR_OK) {
+        st_oled = OLED_Init(&g_oled, &g_i2c3, OLED_I2C_ADDR_3D, NULL, 0U);
+    }
     snprintf(report, sizeof(report), "[OLED] status=%d\r\n", (int)st_oled);
     log_line(report);
     if (st_oled == SENSOR_OK) {
@@ -111,11 +105,15 @@ int main(void) {
         (void)OLED_Flush_Blocking(&g_oled);
     }
 
-    /* 2. MPU-92/65 on I2C2 (0x68) */
-    MPU9265_Config_t mpu_cfg = {MPU_ACCEL_8G, MPU_GYRO_500DPS, MPU_DLPF_20HZ, 9U, false};
-    Sensor_Status_t st_mpu = MPU_Init(&g_mpu, &g_i2c2, MPU9265_I2C_ADDR_LOW, &mpu_cfg);
+    /* MPU-9250 host communication uses mode-0 SPI2. */
+    SPI_BusCfg_t spi_cfg = {BOARD_IMU_SPI, BOARD_IMU_SPI_BAUD, 50U};
+    MPU9250_Config_t mpu_cfg = {MPU_ACCEL_8G, MPU_GYRO_500DPS, MPU_DLPF_20HZ, 9U, false};
+    Sensor_Status_t st_mpu = SENSOR_ERR_BUS;
+    if (SPI_Bus_Init(&g_spi2, &spi_cfg) == DRV_OK) {
+        st_mpu = MPU_Init(&g_mpu, &g_spi2, BOARD_IMU_CS_GPIO, BOARD_IMU_CS_PIN, &mpu_cfg);
+    }
     uint8_t mpu_id = 0U;
-    (void)MPU_WhoAmI(&g_mpu, &mpu_id);
+    if (g_mpu.bus != NULL) (void)MPU_WhoAmI(&g_mpu, &mpu_id);
     snprintf(report, sizeof(report), "[MPU]  status=%d WHO_AM_I=0x%02X\r\n", (int)st_mpu, (unsigned)mpu_id);
     log_line(report);
 
@@ -150,7 +148,7 @@ int main(void) {
     log_line(report);
 
     /* 5. GY-GPS6MV2 on USART2 (9600 baud, DMA1 Stream 5 Channel 4) */
-    UART_PortCfg_t u2_cfg = {USART2, 9600U, MCU_APB1_HZ, 100U};
+    UART_PortCfg_t u2_cfg = {BOARD_GPS_UART, 9600U, MCU_APB1_HZ, 100U};
     (void)UART_Port_Init(&g_uart2, &u2_cfg);
     Sensor_Status_t st_gps = GPS_Init(&g_gps, &g_uart2, DMA1_Stream5, 4U);
     NVIC_EnableIRQ(USART2_IRQn);
@@ -175,10 +173,7 @@ int main(void) {
             if (st_mpu == SENSOR_OK && MPU_ReadRaw_Blocking(&g_mpu) == SENSOR_OK) {
                 MPU_ParseRawToSI(&g_mpu, now);
             }
-            if (st_bmp == SENSOR_OK && BMP280_ReadRaw_Blocking(&g_bmp) == SENSOR_OK) {
-                (void)BMP280_CompensateTemp(&g_bmp, g_bmp.raw.adc_t);
-                (void)BMP280_CompensatePressure(&g_bmp, g_bmp.raw.adc_p);
-            }
+            if (st_bmp == SENSOR_OK) (void)BMP280_ReadSample(&g_bmp);
             MAX3010X_Sample_t ppg = {0};
             bool got_ppg = (st_max == SENSOR_OK) && (MAX_ReadFIFOSample_Blocking(&g_max, &ppg) == SENSOR_OK);
 

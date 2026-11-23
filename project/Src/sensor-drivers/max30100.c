@@ -232,6 +232,7 @@ Sensor_Status_t MAX_GetAvailableSamples(MAX3010X_Handle_t *dev, uint8_t *count) 
 
 static void max_unpack_sample(const MAX3010X_Handle_t *dev, const uint8_t *raw, MAX3010X_Sample_t *out, uint32_t ts) {
     out->timestamp_ms = ts;
+    out->valid = true;
     if (dev->config.variant == MAX_VARIANT_30100) {
         out->ir  = (uint32_t)((uint16_t)raw[0] << 8 | raw[1]);
         out->red = (uint32_t)((uint16_t)raw[2] << 8 | raw[3]);

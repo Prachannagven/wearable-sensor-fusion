@@ -1,9 +1,11 @@
+#include "board_config.h"
 #include "periph-drivers/rcc.h"
 #include "periph-drivers/gpio.h"
 #include "periph-drivers/i2c.h"
 #include "periph-drivers/spi.h"
 #include "periph-drivers/uart.h"
-#include "sensor-drivers/mpu6050.h"
+#include "sensor-drivers/mpu9250.h"
+#include "sensor-drivers/ak8963.h"
 #include "sensor-drivers/bmp280.h"
 #include "sensor-drivers/max30100.h"
 #include "sensor-drivers/neo6m.h"
@@ -19,12 +21,14 @@
  *   0 = All sensors & peripherals together
  *   1 = GPIO, SysTick, LEDs, Buzzer (PE8) & User Button (PA0)
  *   2 = UART3 console TX & UART2 GPS circular DMA test
- *   3 = SPI2 & OLED NFP1315-51A display test
- *   4 = I2C2 & MPU-92/65 IMU test
+ *   3 = I2C3 & OLED NFP1315-51A display test
+ *   4 = SPI2 MPU-9250 IMU and AK8963 diagnostic
  *   5 = I2C2 & HW-611 (BMP280) barometer test
  *   6 = I2C3 & MAX30100/30102 PPG sensor test
  * ============================================================================ */
+#ifndef TEST_MODE
 #define TEST_MODE  3
+#endif
 
 /* Discovery onboard LEDs & external I/O */
 #define LED_GREEN_PIN   (1U << 12)  /* PD12 */
@@ -34,18 +38,13 @@
 #define BUZZER_PIN      (1U << 8)   /* PE8  */
 #define BTN_USER_PIN    (1U << 0)   /* PA0  */
 
-/* OLED SPI2 control pins (now actually configured as outputs inside OLED_Init) */
-#define OLED_CS_PIN     (1U << 12)  /* PB12 */
-#define OLED_DC_PIN     (1U << 10)  /* PD10 */
-#define OLED_RES_PIN    (1U << 11)  /* PD11 */
-
 static I2C_Bus_t          g_i2c2;
 static I2C_Bus_t          g_i2c3;
 static SPI_Bus_t          g_spi2;
 static UART_Port_t        g_uart2;
 static UART_Port_t        g_uart3;
 
-static MPU9265_Handle_t   g_mpu;
+static MPU9250_Handle_t   g_mpu;
 static BMP280_Handle_t    g_bmp;
 static MAX3010X_Handle_t  g_max;
 static GPS_Handle_t       g_gps;
@@ -106,14 +105,11 @@ static void init_board_gpio_and_console(void) {
     NVIC_EnableIRQ(EXTI0_IRQn);
     AlertIO_Init(&g_io, GPIOE, BUZZER_PIN, GPIOA, BTN_USER_PIN);
 
-    UART_PortCfg_t u3_cfg = {USART3, 115200U, MCU_APB1_HZ, 100U};
+    UART_PortCfg_t u3_cfg = {BOARD_CONSOLE_UART, 115200U, MCU_APB1_HZ, 100U};
     (void)UART_Port_Init(&g_uart3, &u3_cfg);
     (void)Telemetry_Init(&g_telem, &g_uart3, DMA1_Stream3, 4U, TELEM_MODE_CSV);
 
-    /* DMA TX-complete interrupts (USART3_TX = DMA1 Stream3, SPI2_TX = DMA1 Stream4).
-     * Previously these handlers existed but the IRQs were never enabled, so they could never fire. */
     NVIC_EnableIRQ(DMA1_Stream3_IRQn);
-    NVIC_EnableIRQ(DMA1_Stream4_IRQn);
 
     /* Sensor power-up settle. The modules' onboard regulators and the sensors' own power-on reset need a few
      * ms; the MCU reaches the first I2C transfer long before that. */
@@ -121,7 +117,7 @@ static void init_board_gpio_and_console(void) {
 }
 
 static Sensor_Status_t setup_oled(void) {
-    I2C_BusCfg_t i2c3_cfg = {I2C3, 100000U, 50U};
+    I2C_BusCfg_t i2c3_cfg = {BOARD_PPG_DISPLAY_I2C, 100000U, 50U};
     (void)I2C_Bus_Init(&g_i2c3, &i2c3_cfg);
 
     Sensor_Status_t st = OLED_Init(&g_oled, &g_i2c3, OLED_I2C_ADDR_3C, NULL, 0U);
@@ -131,16 +127,15 @@ static Sensor_Status_t setup_oled(void) {
     return st;
 }
 
-/* I2C_Bus_Init() is now idempotent, so MPU + BMP280 sharing I2C2 no longer SWRST the bus twice. */
 static Sensor_Status_t setup_mpu(void) {
-    I2C_BusCfg_t i2c2_cfg = {I2C2, 400000U, 50U};
-    (void)I2C_Bus_Init(&g_i2c2, &i2c2_cfg);
-    MPU9265_Config_t cfg = {MPU_ACCEL_8G, MPU_GYRO_500DPS, MPU_DLPF_20HZ, 9U, false};
-    return MPU_Init(&g_mpu, &g_i2c2, MPU9265_I2C_ADDR_LOW, &cfg);
+    SPI_BusCfg_t spi_cfg = {BOARD_IMU_SPI, BOARD_IMU_SPI_BAUD, 50U};
+    if (SPI_Bus_Init(&g_spi2, &spi_cfg) != DRV_OK) return SENSOR_ERR_BUS;
+    MPU9250_Config_t cfg = {MPU_ACCEL_8G, MPU_GYRO_500DPS, MPU_DLPF_20HZ, 9U, false};
+    return MPU_Init(&g_mpu, &g_spi2, BOARD_IMU_CS_GPIO, BOARD_IMU_CS_PIN, &cfg);
 }
 
 static Sensor_Status_t setup_bmp(uint16_t *found_addr) {
-    I2C_BusCfg_t i2c2_cfg = {I2C2, 400000U, 50U};
+    I2C_BusCfg_t i2c2_cfg = {BOARD_BAROMETER_I2C, 400000U, 50U};
     (void)I2C_Bus_Init(&g_i2c2, &i2c2_cfg);
     BMP280_Config_t cfg = {BMP280_MODE_NORMAL, BMP280_OSRS_X2, BMP280_OSRS_X4, BMP280_FILTER_X4, BMP280_STANDBY_62_5MS};
 
@@ -155,7 +150,7 @@ static Sensor_Status_t setup_bmp(uint16_t *found_addr) {
 }
 
 static Sensor_Status_t setup_max(MAX3010X_Variant_t *active_variant) {
-    I2C_BusCfg_t i2c3_cfg = {I2C3, 400000U, 50U};
+    I2C_BusCfg_t i2c3_cfg = {BOARD_PPG_DISPLAY_I2C, 400000U, 50U};
     (void)I2C_Bus_Init(&g_i2c3, &i2c3_cfg);
 
     MAX3010X_Config_t cfg = {
@@ -176,7 +171,7 @@ static Sensor_Status_t setup_max(MAX3010X_Variant_t *active_variant) {
 }
 
 static Sensor_Status_t setup_gps(void) {
-    UART_PortCfg_t u2_cfg = {USART2, 9600U, MCU_APB1_HZ, 100U};
+    UART_PortCfg_t u2_cfg = {BOARD_GPS_UART, 9600U, MCU_APB1_HZ, 100U};
     (void)UART_Port_Init(&g_uart2, &u2_cfg);
     Sensor_Status_t st = GPS_Init(&g_gps, &g_uart2, DMA1_Stream5, 4U);
     NVIC_EnableIRQ(USART2_IRQn);
@@ -232,7 +227,7 @@ static void run_test_mode(void) {
 #elif (TEST_MODE == 3)
 static void run_test_mode(void) {
     Sensor_Status_t st = setup_oled();
-    snprintf(g_msg, sizeof(g_msg), "[TEST 3] SPI2 OLED Init status=%d\r\n", (int)st);
+    snprintf(g_msg, sizeof(g_msg), "[TEST 3] I2C3 OLED Init status=%d\r\n", (int)st);
     log_str(g_msg);
     uint32_t last = 0U;
     uint8_t pct = 0U;
@@ -244,7 +239,7 @@ static void run_test_mode(void) {
             if (pct <= 100U) {
                 OLED_ShowCalibrationProgress(&g_oled, pct);
             } else {
-                OLED_DashboardData_t d = {72U, true, 123U, ACT_WALKING_FORWARD, true};
+                OLED_DashboardData_t d = {72U, true, 123U, ACT_WALKING, true};
                 OLED_ShowDashboard(&g_oled, &d);
             }
             Sensor_Status_t fst = OLED_Flush_Blocking(&g_oled);
@@ -258,8 +253,13 @@ static void run_test_mode(void) {
 static void run_test_mode(void) {
     uint8_t who = 0U;
     Sensor_Status_t st = setup_mpu();
-    (void)MPU_WhoAmI(&g_mpu, &who);
-    snprintf(g_msg, sizeof(g_msg), "[TEST 4] MPU-92/65 Init status=%d WHO_AM_I=0x%02X\r\n", (int)st, (unsigned)who);
+    if (g_mpu.bus != NULL) (void)MPU_WhoAmI(&g_mpu, &who);
+    snprintf(g_msg, sizeof(g_msg), "[TEST 4] MPU-9250 Init status=%d WHO_AM_I=0x%02X\r\n", (int)st, (unsigned)who);
+    log_str(g_msg);
+    if (st != SENSOR_OK) return;
+    AK8963_Handle_t mag;
+    Sensor_Status_t mag_status = AK8963_Init(&mag, &g_mpu);
+    snprintf(g_msg, sizeof(g_msg), "[TEST 4] AK8963 init status=%d\r\n", (int)mag_status);
     log_str(g_msg);
     uint32_t last = 0U;
     while (1) {
@@ -272,6 +272,12 @@ static void run_test_mode(void) {
                          g_mpu.data.accel_g.x, g_mpu.data.accel_g.y, g_mpu.data.accel_g.z,
                          g_mpu.data.gyro_dps.x, g_mpu.data.gyro_dps.y, g_mpu.data.gyro_dps.z,
                          g_mpu.data.temp_c);
+                log_str(g_msg);
+            }
+            if (mag_status == SENSOR_OK && AK8963_ReadSample(&mag) == SENSOR_OK) {
+                snprintf(g_msg, sizeof(g_msg), "Mag=(%.1f,%.1f,%.1f)uT at %lu ms\r\n",
+                         g_mpu.data.mag_uT.x, g_mpu.data.mag_uT.y, g_mpu.data.mag_uT.z,
+                         (unsigned long)g_mpu.data.mag_timestamp_ms);
                 log_str(g_msg);
             }
         }
@@ -349,7 +355,7 @@ static void run_test_mode(void) {
     Sensor_Status_t st_gps  = setup_gps();
 
     uint8_t mpu_id = 0U, bmp_id = 0U, max_id = 0U;
-    (void)MPU_WhoAmI(&g_mpu, &mpu_id);
+    if (g_mpu.bus != NULL) (void)MPU_WhoAmI(&g_mpu, &mpu_id);
     (void)BMP280_ReadChipID(&g_bmp, &bmp_id);
     (void)MAX_ReadPartID(&g_max, &max_id);
 
@@ -392,10 +398,7 @@ static void run_test_mode(void) {
             if (st_mpu == SENSOR_OK && MPU_ReadRaw_Blocking(&g_mpu) == SENSOR_OK) {
                 MPU_ParseRawToSI(&g_mpu, now);
             }
-            if (st_bmp == SENSOR_OK && BMP280_ReadRaw_Blocking(&g_bmp) == SENSOR_OK) {
-                (void)BMP280_CompensateTemp(&g_bmp, g_bmp.raw.adc_t);
-                (void)BMP280_CompensatePressure(&g_bmp, g_bmp.raw.adc_p);
-            }
+            if (st_bmp == SENSOR_OK) (void)BMP280_ReadSample(&g_bmp);
             MAX3010X_Sample_t ppg = {0};
             bool got_ppg = (st_max == SENSOR_OK) && (MAX_ReadLatestSample_Blocking(&g_max, &ppg) == SENSOR_OK);
 

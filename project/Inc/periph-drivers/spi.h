@@ -21,6 +21,10 @@ typedef struct {
 
 Drv_Status_t SPI_Bus_Init(SPI_Bus_t *spi, const SPI_BusCfg_t *cfg);
 Drv_Status_t SPI_Transmit_Blocking(SPI_Bus_t *spi, const uint8_t *tx_data, uint16_t len);
+/* Foreground-only full-duplex transaction. CS is active low and owned through the final clock.
+ * Pass NULL for rx to discard received bytes. The caller configures CS as an idle-high GPIO. */
+Drv_Status_t SPI_TransferSelected_Blocking(SPI_Bus_t *spi, GPIO_TypeDef *cs_port, uint16_t cs_pin,
+                                          const uint8_t *tx, uint8_t *rx, uint16_t len);
 Drv_Status_t SPI_Transmit_DMA_Start(SPI_Bus_t *spi, DMA_Stream_TypeDef *dma_tx_stream,
                                     uint32_t dma_channel, const uint8_t *tx_data, uint16_t len);
 void         SPI_DMA_TxComplete(SPI_Bus_t *spi);

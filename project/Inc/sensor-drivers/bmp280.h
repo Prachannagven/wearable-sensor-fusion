@@ -77,13 +77,6 @@ typedef struct {
 } BMP280_RawData_t;
 
 typedef struct {
-    float    temp_c;
-    float    pressure_pa;
-    float    rel_altitude_m;
-    uint32_t timestamp_ms;
-} BMP280_Data_t;
-
-typedef struct {
     I2C_Bus_t          *bus;
     uint16_t            dev_addr;
     BMP280_TrimParams_t trim;
@@ -105,6 +98,8 @@ Sensor_Status_t BMP280_Configure(BMP280_Handle_t *dev, const BMP280_Config_t *cf
 Sensor_Status_t BMP280_SetMode(BMP280_Handle_t *dev, BMP280_Mode_t mode);
 
 Sensor_Status_t BMP280_TriggerForcedMeasurement(BMP280_Handle_t *dev);
+/* Acquires and publishes one compensated, timestamped measurement. */
+Sensor_Status_t BMP280_ReadSample(BMP280_Handle_t *dev);
 Sensor_Status_t BMP280_ReadRaw_Blocking(BMP280_Handle_t *dev);
 Sensor_Status_t BMP280_ReadRaw_DMA_Start(BMP280_Handle_t *dev, DMA_Stream_TypeDef *dma_rx_stream, uint32_t dma_channel);
 void            BMP280_DMA_RxCpltCallback(BMP280_Handle_t *dev);

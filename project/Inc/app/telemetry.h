@@ -57,7 +57,8 @@ typedef struct {
 Sensor_Status_t     Telemetry_Init(Telemetry_Handle_t *telem, UART_Port_t *uart,
                                    DMA_Stream_TypeDef *dma_tx_stream, uint32_t dma_tx_channel,
                                    Telemetry_Mode_t mode);
-Sensor_Status_t     Telemetry_SendFrame_DMA(Telemetry_Handle_t *telem, const Telemetry_Packet_t *pkt);
+Sensor_Status_t     Telemetry_SendFrame_DMA(Telemetry_Handle_t *telem, const Telemetry_Packet_t *pkt,
+                                            Movement_Direction_t direction);
 Sensor_Status_t     Telemetry_SendString_Blocking(Telemetry_Handle_t *telem, const char *str);
 void                Telemetry_TxCpltCallback(Telemetry_Handle_t *telem);
 Telemetry_HostCmd_t Telemetry_ParseHostCommand(Telemetry_Handle_t *telem, const uint8_t *rx_data, uint16_t len);

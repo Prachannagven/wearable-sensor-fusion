@@ -1,4 +1,5 @@
 #include "app/telemetry.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,10 +26,25 @@ Sensor_Status_t Telemetry_Init(Telemetry_Handle_t *telem, UART_Port_t *uart,
     return SENSOR_OK;
 }
 
-Sensor_Status_t Telemetry_SendFrame_DMA(Telemetry_Handle_t *telem, const Telemetry_Packet_t *pkt) {
+/* Protocol v1 activity values are independent of Activity_State_t. */
+static unsigned legacy_activity_code(Activity_State_t activity, Movement_Direction_t direction) {
+    switch (activity) {
+        case ACT_STANDING_STILL:   return 1U;
+        case ACT_WALKING:         return direction == DIR_FORWARD ? 2U :
+                                        direction == DIR_BACKWARD ? 3U : 0U;
+        case ACT_WALKING_UPSTAIRS: return 4U;
+        case ACT_WALKING_DOWNSTAIRS: return 5U;
+        case ACT_RUNNING:          return 6U;
+        default:                   return 0U;
+    }
+}
+
+Sensor_Status_t Telemetry_SendFrame_DMA(Telemetry_Handle_t *telem, const Telemetry_Packet_t *pkt,
+                                       Movement_Direction_t direction) {
     if (telem == NULL || pkt == NULL) return SENSOR_ERR_PARAM;
     if (telem->tx_busy) return SENSOR_BUSY;
 
+    unsigned activity_code = legacy_activity_code(pkt->activity, direction);
     uint16_t len = 0U;
     if (telem->mode == TELEM_MODE_CSV) {
         int n = snprintf((char *)telem->tx_buf, TELEMETRY_TX_BUF_SIZE,
@@ -40,7 +56,7 @@ Sensor_Status_t Telemetry_SendFrame_DMA(Telemetry_Handle_t *telem, const Telemet
                          pkt->rel_altitude_m, pkt->vert_vel_ms,
                          (unsigned)pkt->bpm, pkt->spo2_pct,
                          (unsigned long)pkt->step_count, pkt->cadence_spm,
-                         (unsigned)pkt->activity, (unsigned)pkt->fall_state,
+                         activity_code, (unsigned)pkt->fall_state,
                          pkt->latitude, pkt->longitude,
                          pkt->gps_valid ? 1U : 0U);
         if (n <= 0 || n >= (int)TELEMETRY_TX_BUF_SIZE) return SENSOR_ERR_PARAM;
@@ -52,6 +68,9 @@ Sensor_Status_t Telemetry_SendFrame_DMA(Telemetry_Handle_t *telem, const Telemet
         telem->tx_buf[1] = 0x55U;
         telem->tx_buf[2] = payload_len;
         memcpy(&telem->tx_buf[3], pkt, payload_len);
+        Activity_State_t wire_activity = (Activity_State_t)activity_code;
+        memcpy(&telem->tx_buf[3U + offsetof(Telemetry_Packet_t, activity)],
+               &wire_activity, sizeof(wire_activity));
         uint16_t crc = crc16_ccitt(&telem->tx_buf[2], (size_t)(payload_len + 1U));
         telem->tx_buf[3U + payload_len] = (uint8_t)(crc & 0xFFU);
         telem->tx_buf[4U + payload_len] = (uint8_t)(crc >> 8);

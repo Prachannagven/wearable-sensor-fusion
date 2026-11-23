@@ -93,10 +93,13 @@ bool GPS_ParseGGA(GPS_Handle_t *gps, const char *sentence, uint32_t now_ms) {
         gps->fix.latitude      = nmea_to_decimal_deg(lat_s, ns[0]);
         gps->fix.longitude     = nmea_to_decimal_deg(lon_s, ew[0]);
         gps->fix.is_valid      = true;
+        gps->position_valid    = true;
         gps->fix.last_fix_tick = now_ms;
         return true;
     }
     gps->fix.is_valid = false;
+    gps->position_valid = false;
+    gps->speed_valid = false;
     return false;
 }
 
@@ -106,17 +109,29 @@ bool GPS_ParseRMC(GPS_Handle_t *gps, const char *sentence, uint32_t now_ms) {
     get_csv_field(sentence, 2, status, sizeof(status));
     if (status[0] != 'A') {
         gps->fix.is_valid = false;
+        gps->position_valid = false;
+        gps->speed_valid = false;
         return false;
     }
     get_csv_field(sentence, 3, lat_s, sizeof(lat_s));
     get_csv_field(sentence, 4, ns,    sizeof(ns));
     get_csv_field(sentence, 5, lon_s, sizeof(lon_s));
     get_csv_field(sentence, 6, ew,    sizeof(ew));
-    if (lat_s[0] != '\0' && lon_s[0] != '\0') {
+    gps->position_valid = (lat_s[0] != '\0' && lon_s[0] != '\0');
+    if (gps->position_valid) {
         gps->fix.latitude  = nmea_to_decimal_deg(lat_s, ns[0]);
         gps->fix.longitude = nmea_to_decimal_deg(lon_s, ew[0]);
     }
-    if (get_csv_field(sentence, 7, f, sizeof(f)) && f[0] != '\0') gps->fix.speed_kmh = (float)strtod(f, NULL) * 1.852f;
+    gps->speed_valid = false;
+    if (get_csv_field(sentence, 7, f, sizeof(f)) && f[0] != '\0') {
+        char *end;
+        float speed_knots = strtof(f, &end);
+        if (end != f && *end == '\0' && isfinite(speed_knots) && speed_knots >= 0.0f) {
+            gps->fix.speed_kmh = speed_knots * 1.852f;
+            gps->speed_timestamp_ms = now_ms;
+            gps->speed_valid = isfinite(gps->fix.speed_kmh);
+        }
+    }
     if (get_csv_field(sentence, 8, f, sizeof(f)) && f[0] != '\0') gps->fix.course_deg = (float)strtod(f, NULL);
     if (get_csv_field(sentence, 9, f, sizeof(f)) && strlen(f) == 6U) {
         gps->fix.utc.day   = (uint8_t)((f[0] - '0') * 10 + (f[1] - '0'));
@@ -160,6 +175,19 @@ void GPS_ProcessBuffer(GPS_Handle_t *gps, uint32_t now_ms) {
 
 void GPS_GetLatestFix(const GPS_Handle_t *gps, GPS_Fix_t *out_fix) {
     if (gps != NULL && out_fix != NULL) *out_fix = gps->fix;
+}
+
+void GPS_GetLatestData(const GPS_Handle_t *gps, GPS_Data_t *out) {
+    if (out == NULL) return;
+    *out = (GPS_Data_t){0};
+    if (gps == NULL) return;
+    out->latitude = gps->fix.latitude;
+    out->longitude = gps->fix.longitude;
+    out->timestamp_ms = gps->fix.last_fix_tick;
+    out->fix_valid = gps->position_valid;
+    out->speed_kmh = gps->fix.speed_kmh;
+    out->speed_timestamp_ms = gps->speed_timestamp_ms;
+    out->speed_valid = gps->speed_valid;
 }
 
 bool GPS_HasValidFix(const GPS_Handle_t *gps) {

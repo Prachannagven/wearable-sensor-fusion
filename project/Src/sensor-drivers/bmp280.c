@@ -107,6 +107,23 @@ Sensor_Status_t BMP280_TriggerForcedMeasurement(BMP280_Handle_t *dev) {
     return BMP280_SetMode(dev, BMP280_MODE_FORCED);
 }
 
+Sensor_Status_t BMP280_ReadSample(BMP280_Handle_t *dev) {
+    if (dev == NULL) return SENSOR_ERR_PARAM;
+    dev->data.valid = false;
+    dev->data.altitude_valid = false;
+    Sensor_Status_t st = BMP280_ReadRaw_Blocking(dev);
+    if (st != SENSOR_OK) return st;
+    dev->data.timestamp_ms = GetTick_ms();
+    (void)BMP280_CompensateTemp(dev, dev->raw.adc_t);
+    if (BMP280_CompensatePressure(dev, dev->raw.adc_p) <= 0.0f) return SENSOR_ERR_NOT_READY;
+    dev->data.valid = true;
+    if (dev->ref_pressure_pa > 0.0f) {
+        dev->data.rel_altitude_m = BMP280_GetRelativeAltitude(dev, dev->data.pressure_pa);
+        dev->data.altitude_valid = true;
+    }
+    return SENSOR_OK;
+}
+
 Sensor_Status_t BMP280_ReadRaw_Blocking(BMP280_Handle_t *dev) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
     uint8_t buf[BMP280_DMA_BUF_LEN];

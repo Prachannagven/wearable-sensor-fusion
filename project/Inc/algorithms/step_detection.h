@@ -1,4 +1,0 @@
-#ifndef STEP_DETECTION_H
-#define STEP_DETECTION_H
-
-#endif /* STEP_DETECTION_H */

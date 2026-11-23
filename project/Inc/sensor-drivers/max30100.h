@@ -67,11 +67,7 @@ typedef struct {
     bool                  fifo_rollover;
 } MAX3010X_Config_t;
 
-typedef struct {
-    uint32_t red;
-    uint32_t ir;
-    uint32_t timestamp_ms;
-} MAX3010X_Sample_t;
+typedef PPG_Data_t MAX3010X_Sample_t;
 
 typedef struct {
     I2C_Bus_t        *bus;

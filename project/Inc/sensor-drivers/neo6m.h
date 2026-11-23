@@ -43,6 +43,9 @@ typedef struct {
     char              nmea_line[GPS_NMEA_MAX_LEN];
     uint8_t           nmea_idx;
     GPS_Fix_t         fix;
+    uint32_t          speed_timestamp_ms;
+    bool              position_valid;
+    bool              speed_valid;
     uint32_t          sentences_parsed;
     uint32_t          checksum_errors;
 } GPS_Handle_t;
@@ -57,6 +60,8 @@ bool            GPS_ParseGGA(GPS_Handle_t *gps, const char *sentence, uint32_t n
 bool            GPS_ParseRMC(GPS_Handle_t *gps, const char *sentence, uint32_t now_ms);
 
 void            GPS_GetLatestFix(const GPS_Handle_t *gps, GPS_Fix_t *out_fix);
+/* Shared snapshot. The caller checks age separately for position and speed. */
+void            GPS_GetLatestData(const GPS_Handle_t *gps, GPS_Data_t *out);
 bool            GPS_HasValidFix(const GPS_Handle_t *gps);
 bool            GPS_IsFixStale(const GPS_Handle_t *gps, uint32_t now_ms, uint32_t max_age_ms);
 float           GPS_GetDistanceMeters(double lat1, double lon1, double lat2, double lon2);

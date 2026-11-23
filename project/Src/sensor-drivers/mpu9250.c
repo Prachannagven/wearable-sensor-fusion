@@ -1,4 +1,5 @@
-#include "sensor-drivers/mpu6050.h"
+#include "mpu9250_registers.h"
+#include "periph-drivers/gpio.h"
 #include <math.h>
 #include <string.h>
 
@@ -15,12 +16,9 @@
 #define MPU_REG_PWR_MGMT_1         0x6BU
 #define MPU_REG_WHO_AM_I           0x75U
 
-#define AK8963_REG_WIA             0x00U
-#define AK8963_REG_ST1             0x02U
-#define AK8963_REG_HXL             0x03U
-#define AK8963_REG_CNTL1           0x0AU
-#define AK8963_REG_ASAX            0x10U
-#define AK8963_WHO_AM_I_VAL        0x48U
+#define MPU_REG_INT_STATUS         0x3AU
+#define MPU_REG_PWR_MGMT_2         0x6CU
+#define MPU9250_BURST_LEN          14U
 
 #define DEG_TO_RAD_F               0.017453292519943295f
 
@@ -32,15 +30,24 @@ static Sensor_Status_t drv_to_sensor_status(Drv_Status_t st) {
     return SENSOR_ERR_BUS;
 }
 
-static Sensor_Status_t mpu_write_reg(MPU9265_Handle_t *dev, uint8_t reg, uint8_t val) {
-    return drv_to_sensor_status(I2C_MemWrite_Blocking(dev->bus, dev->dev_addr, reg, &val, 1U));
+Sensor_Status_t MPU9250_WriteRegister(MPU9250_Handle_t *dev, uint8_t reg, uint8_t value) {
+    if (dev == NULL) return SENSOR_ERR_PARAM;
+    const uint8_t tx[] = {reg, value};
+    return drv_to_sensor_status(SPI_TransferSelected_Blocking(dev->bus, dev->cs_port, dev->cs_pin,
+                                                           tx, NULL, sizeof(tx)));
 }
 
-static Sensor_Status_t mpu_read_regs(MPU9265_Handle_t *dev, uint8_t reg, uint8_t *buf, uint16_t len) {
-    return drv_to_sensor_status(I2C_MemRead_Blocking(dev->bus, dev->dev_addr, reg, buf, len));
+Sensor_Status_t MPU9250_ReadRegisters(MPU9250_Handle_t *dev, uint8_t reg, uint8_t *buf, uint16_t len) {
+    if (dev == NULL || buf == NULL || len == 0U || len > MPU9250_BURST_LEN) return SENSOR_ERR_PARAM;
+    uint8_t tx[1U + MPU9250_BURST_LEN] = {(uint8_t)(reg | 0x80U)};
+    uint8_t rx[sizeof(tx)];
+    Sensor_Status_t st = drv_to_sensor_status(SPI_TransferSelected_Blocking(dev->bus, dev->cs_port,
+                                             dev->cs_pin, tx, rx, (uint16_t)(len + 1U)));
+    if (st == SENSOR_OK) memcpy(buf, &rx[1], len);
+    return st;
 }
 
-static void mpu_unpack_14bytes(MPU9265_Handle_t *dev, const uint8_t *buf) {
+static void mpu_unpack_14bytes(MPU9250_Handle_t *dev, const uint8_t *buf) {
     dev->raw.accel.x = (int16_t)((uint16_t)buf[0]  << 8 | buf[1]);
     dev->raw.accel.y = (int16_t)((uint16_t)buf[2]  << 8 | buf[3]);
     dev->raw.accel.z = (int16_t)((uint16_t)buf[4]  << 8 | buf[5]);
@@ -50,61 +57,78 @@ static void mpu_unpack_14bytes(MPU9265_Handle_t *dev, const uint8_t *buf) {
     dev->raw.gyro.z  = (int16_t)((uint16_t)buf[12] << 8 | buf[13]);
 }
 
-Sensor_Status_t MPU_Init(MPU9265_Handle_t *dev, I2C_Bus_t *bus, uint16_t dev_addr, const MPU9265_Config_t *cfg) {
-    if (dev == NULL || bus == NULL || cfg == NULL) return SENSOR_ERR_PARAM;
+Sensor_Status_t MPU_Init(MPU9250_Handle_t *dev, SPI_Bus_t *bus, GPIO_TypeDef *cs_port,
+                        uint16_t cs_pin, const MPU9250_Config_t *cfg) {
+    if (dev == NULL || bus == NULL || bus->instance == NULL || cs_port == NULL || cfg == NULL ||
+        cs_pin == 0U || (cs_pin & (cs_pin - 1U)) != 0U ||
+        (unsigned)cfg->accel_range > MPU_ACCEL_16G ||
+        (unsigned)cfg->gyro_range > MPU_GYRO_2000DPS ||
+        (unsigned)cfg->dlpf_cfg > MPU_DLPF_5HZ) return SENSOR_ERR_PARAM;
 
-    memset(dev, 0, sizeof(MPU9265_Handle_t));
-    dev->bus      = bus;
-    dev->dev_addr = dev_addr;
-    dev->config   = *cfg;
+    memset(dev, 0, sizeof(*dev));
+    dev->bus = bus;
+    dev->cs_port = cs_port;
+    dev->cs_pin = cs_pin;
+    dev->config = *cfg;
     dev->calib.accel_scale.x = 1.0f;
     dev->calib.accel_scale.y = 1.0f;
     dev->calib.accel_scale.z = 1.0f;
-    dev->calib.g_ref.z       = 1.0f;
+    dev->calib.g_ref.z = 1.0f;
 
-    uint8_t who = 0U;
-    Sensor_Status_t st = MPU_WhoAmI(dev, &who);
+    /* Preload the output latch with CS high before enabling the output. */
+    GPIO_PinCfg_t cs = {cs_port, cs_pin, GPIO_MODE_OUTPUT, GPIO_OTYPE_PP,
+                       GPIO_SPEED_HIGH, GPIO_NOPULL, 0U, GPIO_EXTI_NONE};
+    GPIO_EnablePortClock(cs_port);
+    (void)RCC->AHB1ENR;
+    GPIO_WritePin(cs_port, cs_pin, GPIO_PIN_SET);
+    Sensor_Status_t st = drv_to_sensor_status(GPIO_InitPin(&cs));
     if (st != SENSOR_OK) return st;
-    if (who != 0x70U && who != 0x71U && who != 0x73U && who != 0x68U) return SENSOR_ERR_ID;
+
+    Delay_ms(100U);
+    st = MPU9250_WriteRegister(dev, MPU9250_REG_USER_CTRL, MPU9250_I2C_IF_DIS);
+    if (st != SENSOR_OK) return st;
+    uint8_t who = 0U;
+    st = MPU_WhoAmI(dev, &who);
+    if (st != SENSOR_OK) return st;
+    if (who != MPU9250_WHO_AM_I) return SENSOR_ERR_ID;
 
     st = MPU_Reset(dev);
     if (st != SENSOR_OK) return st;
-
-    st = mpu_write_reg(dev, MPU_REG_PWR_MGMT_1, 0x01U);
+    st = MPU9250_WriteRegister(dev, MPU_REG_PWR_MGMT_1, 0x01U);
     if (st != SENSOR_OK) return st;
     Delay_ms(10U);
-
+    st = MPU9250_WriteRegister(dev, MPU_REG_PWR_MGMT_2, 0x00U);
+    if (st != SENSOR_OK) return st;
     st = MPU_SetDLPF(dev, cfg->dlpf_cfg);
     if (st != SENSOR_OK) return st;
-
     st = MPU_SetSampleRate(dev, cfg->sample_rate_div);
     if (st != SENSOR_OK) return st;
-
     st = MPU_SetAccelRange(dev, cfg->accel_range);
     if (st != SENSOR_OK) return st;
-
     st = MPU_SetGyroRange(dev, cfg->gyro_range);
     if (st != SENSOR_OK) return st;
-
     return MPU_EnableDataReadyINT(dev, cfg->enable_drdy_int);
 }
 
-Sensor_Status_t MPU_Reset(MPU9265_Handle_t *dev) {
+Sensor_Status_t MPU_Reset(MPU9250_Handle_t *dev) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
-    Sensor_Status_t st = mpu_write_reg(dev, MPU_REG_PWR_MGMT_1, 0x80U);
+    Sensor_Status_t st = MPU9250_WriteRegister(dev, MPU_REG_PWR_MGMT_1, 0x80U);
     if (st != SENSOR_OK) return st;
     Delay_ms(100U);
-    return SENSOR_OK;
+    dev->data.valid = false;
+    dev->data.mag_valid = false;
+    dev->data_ready = false;
+    return MPU9250_WriteRegister(dev, MPU9250_REG_USER_CTRL, MPU9250_I2C_IF_DIS);
 }
 
-Sensor_Status_t MPU_WhoAmI(MPU9265_Handle_t *dev, uint8_t *who_am_i) {
+Sensor_Status_t MPU_WhoAmI(MPU9250_Handle_t *dev, uint8_t *who_am_i) {
     if (dev == NULL || who_am_i == NULL) return SENSOR_ERR_PARAM;
-    return mpu_read_regs(dev, MPU_REG_WHO_AM_I, who_am_i, 1U);
+    return MPU9250_ReadRegisters(dev, MPU_REG_WHO_AM_I, who_am_i, 1U);
 }
 
-Sensor_Status_t MPU_SetAccelRange(MPU9265_Handle_t *dev, MPU_AccelRange_t range) {
-    if (dev == NULL) return SENSOR_ERR_PARAM;
-    Sensor_Status_t st = mpu_write_reg(dev, MPU_REG_ACCEL_CONFIG, (uint8_t)((uint8_t)range << 3));
+Sensor_Status_t MPU_SetAccelRange(MPU9250_Handle_t *dev, MPU_AccelRange_t range) {
+    if (dev == NULL || (unsigned)range > MPU_ACCEL_16G) return SENSOR_ERR_PARAM;
+    Sensor_Status_t st = MPU9250_WriteRegister(dev, MPU_REG_ACCEL_CONFIG, (uint8_t)((uint8_t)range << 3));
     if (st != SENSOR_OK) return st;
     dev->config.accel_range = range;
     switch (range) {
@@ -117,9 +141,9 @@ Sensor_Status_t MPU_SetAccelRange(MPU9265_Handle_t *dev, MPU_AccelRange_t range)
     return SENSOR_OK;
 }
 
-Sensor_Status_t MPU_SetGyroRange(MPU9265_Handle_t *dev, MPU_GyroRange_t range) {
-    if (dev == NULL) return SENSOR_ERR_PARAM;
-    Sensor_Status_t st = mpu_write_reg(dev, MPU_REG_GYRO_CONFIG, (uint8_t)((uint8_t)range << 3));
+Sensor_Status_t MPU_SetGyroRange(MPU9250_Handle_t *dev, MPU_GyroRange_t range) {
+    if (dev == NULL || (unsigned)range > MPU_GYRO_2000DPS) return SENSOR_ERR_PARAM;
+    Sensor_Status_t st = MPU9250_WriteRegister(dev, MPU_REG_GYRO_CONFIG, (uint8_t)((uint8_t)range << 3));
     if (st != SENSOR_OK) return st;
     dev->config.gyro_range = range;
     switch (range) {
@@ -132,41 +156,41 @@ Sensor_Status_t MPU_SetGyroRange(MPU9265_Handle_t *dev, MPU_GyroRange_t range) {
     return SENSOR_OK;
 }
 
-Sensor_Status_t MPU_SetDLPF(MPU9265_Handle_t *dev, MPU_DLPF_t dlpf) {
-    if (dev == NULL) return SENSOR_ERR_PARAM;
+Sensor_Status_t MPU_SetDLPF(MPU9250_Handle_t *dev, MPU_DLPF_t dlpf) {
+    if (dev == NULL || (unsigned)dlpf > MPU_DLPF_5HZ) return SENSOR_ERR_PARAM;
     uint8_t v = (uint8_t)dlpf & 0x07U;
-    Sensor_Status_t st = mpu_write_reg(dev, MPU_REG_CONFIG, v);
+    Sensor_Status_t st = MPU9250_WriteRegister(dev, MPU_REG_CONFIG, v);
     if (st != SENSOR_OK) return st;
-    st = mpu_write_reg(dev, MPU_REG_ACCEL_CONFIG2, v);
+    st = MPU9250_WriteRegister(dev, MPU_REG_ACCEL_CONFIG2, v);
     if (st == SENSOR_OK) dev->config.dlpf_cfg = dlpf;
     return st;
 }
 
-Sensor_Status_t MPU_SetSampleRate(MPU9265_Handle_t *dev, uint8_t div) {
+Sensor_Status_t MPU_SetSampleRate(MPU9250_Handle_t *dev, uint8_t div) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
-    Sensor_Status_t st = mpu_write_reg(dev, MPU_REG_SMPLRT_DIV, div);
+    Sensor_Status_t st = MPU9250_WriteRegister(dev, MPU_REG_SMPLRT_DIV, div);
     if (st == SENSOR_OK) dev->config.sample_rate_div = div;
     return st;
 }
 
-Sensor_Status_t MPU_EnableDataReadyINT(MPU9265_Handle_t *dev, bool enable) {
+Sensor_Status_t MPU_EnableDataReadyINT(MPU9250_Handle_t *dev, bool enable) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
-    Sensor_Status_t st = mpu_write_reg(dev, MPU_REG_INT_PIN_CFG, 0x10U);
+    Sensor_Status_t st = MPU9250_WriteRegister(dev, MPU_REG_INT_PIN_CFG, 0x20U);
     if (st != SENSOR_OK) return st;
-    st = mpu_write_reg(dev, MPU_REG_INT_ENABLE, enable ? 0x01U : 0x00U);
+    st = MPU9250_WriteRegister(dev, MPU_REG_INT_ENABLE, enable ? 0x01U : 0x00U);
     if (st == SENSOR_OK) dev->config.enable_drdy_int = enable;
     return st;
 }
 
-Sensor_Status_t MPU_SetPowerMode(MPU9265_Handle_t *dev, MPU_PowerMode_t mode) {
+Sensor_Status_t MPU_SetPowerMode(MPU9250_Handle_t *dev, MPU_PowerMode_t mode) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
     uint8_t pwr1 = 0x01U;
     if (mode == MPU_PWR_SLEEP) pwr1 = 0x41U;
     else if (mode == MPU_PWR_CYCLE) pwr1 = 0x21U;
-    return mpu_write_reg(dev, MPU_REG_PWR_MGMT_1, pwr1);
+    return MPU9250_WriteRegister(dev, MPU_REG_PWR_MGMT_1, pwr1);
 }
 
-Sensor_Status_t MPU_CalibrateGyroStatic(MPU9265_Handle_t *dev, uint16_t num_samples) {
+Sensor_Status_t MPU_CalibrateGyroStatic(MPU9250_Handle_t *dev, uint16_t num_samples) {
     if (dev == NULL || num_samples == 0U) return SENSOR_ERR_PARAM;
     double sx = 0.0, sy = 0.0, sz = 0.0;
     for (uint16_t i = 0U; i < num_samples; i++) {
@@ -184,7 +208,7 @@ Sensor_Status_t MPU_CalibrateGyroStatic(MPU9265_Handle_t *dev, uint16_t num_samp
     return SENSOR_OK;
 }
 
-Sensor_Status_t MPU_RecordUprightReference(MPU9265_Handle_t *dev, uint16_t num_samples) {
+Sensor_Status_t MPU_RecordUprightReference(MPU9250_Handle_t *dev, uint16_t num_samples) {
     if (dev == NULL || num_samples == 0U) return SENSOR_ERR_PARAM;
     double sx = 0.0, sy = 0.0, sz = 0.0;
     for (uint16_t i = 0U; i < num_samples; i++) {
@@ -207,16 +231,16 @@ Sensor_Status_t MPU_RecordUprightReference(MPU9265_Handle_t *dev, uint16_t num_s
     return SENSOR_OK;
 }
 
-void MPU_SetManualOffsets(MPU9265_Handle_t *dev, Vec3f_t gyro_bias_dps, Vec3f_t accel_bias_g) {
+void MPU_SetManualOffsets(MPU9250_Handle_t *dev, Vec3f_t gyro_bias_dps, Vec3f_t accel_bias_g) {
     if (dev == NULL) return;
     dev->calib.gyro_bias_dps = gyro_bias_dps;
     dev->calib.accel_bias_g  = accel_bias_g;
     dev->calib.is_calibrated = true;
 }
 
-Sensor_Status_t MPU_SelfTest(MPU9265_Handle_t *dev, float *accel_dev_pct, float *gyro_dev_pct) {
+Sensor_Status_t MPU_SelfTest(MPU9250_Handle_t *dev, float *accel_dev_pct, float *gyro_dev_pct) {
     if (dev == NULL || accel_dev_pct == NULL || gyro_dev_pct == NULL) return SENSOR_ERR_PARAM;
-    MPU9265_Config_t saved = dev->config;
+    MPU9250_Config_t saved = dev->config;
     Sensor_Status_t st = MPU_SetAccelRange(dev, MPU_ACCEL_2G);
     if (st != SENSOR_OK) return st;
     st = MPU_SetGyroRange(dev, MPU_GYRO_250DPS);
@@ -231,8 +255,8 @@ Sensor_Status_t MPU_SelfTest(MPU9265_Handle_t *dev, float *accel_dev_pct, float 
         g_norm[0] += dev->raw.gyro.x;  g_norm[1] += dev->raw.gyro.y;  g_norm[2] += dev->raw.gyro.z;
         Delay_ms(2U);
     }
-    (void)mpu_write_reg(dev, MPU_REG_ACCEL_CONFIG, 0xE0U);
-    (void)mpu_write_reg(dev, MPU_REG_GYRO_CONFIG,  0xE0U);
+    (void)MPU9250_WriteRegister(dev, MPU_REG_ACCEL_CONFIG, 0xE0U);
+    (void)MPU9250_WriteRegister(dev, MPU_REG_GYRO_CONFIG,  0xE0U);
     Delay_ms(25U);
     for (uint16_t i = 0; i < N; i++) {
         st = MPU_ReadRaw_Blocking(dev);
@@ -242,8 +266,8 @@ Sensor_Status_t MPU_SelfTest(MPU9265_Handle_t *dev, float *accel_dev_pct, float 
         Delay_ms(2U);
     }
     uint8_t st_g[3] = {0}, st_a[3] = {0};
-    (void)mpu_read_regs(dev, MPU_REG_SELF_TEST_X_GYRO,  st_g, 3U);
-    (void)mpu_read_regs(dev, MPU_REG_SELF_TEST_X_ACCEL, st_a, 3U);
+    (void)MPU9250_ReadRegisters(dev, MPU_REG_SELF_TEST_X_GYRO,  st_g, 3U);
+    (void)MPU9250_ReadRegisters(dev, MPU_REG_SELF_TEST_X_ACCEL, st_a, 3U);
     for (int i = 0; i < 3; i++) {
         float ft_a = 2620.0f * powf(1.01f, (float)st_a[i] - 1.0f);
         float ft_g = 2620.0f * powf(1.01f, (float)st_g[i] - 1.0f);
@@ -255,45 +279,34 @@ Sensor_Status_t MPU_SelfTest(MPU9265_Handle_t *dev, float *accel_dev_pct, float 
     return SENSOR_OK;
 }
 
-Sensor_Status_t MPU_ReadRaw_Blocking(MPU9265_Handle_t *dev) {
+Sensor_Status_t MPU_DataReady(MPU9250_Handle_t *dev, bool *ready) {
+    if (ready == NULL) return SENSOR_ERR_PARAM;
+    *ready = false;
+    uint8_t status;
+    Sensor_Status_t st = MPU9250_ReadRegisters(dev, MPU_REG_INT_STATUS, &status, 1U);
+    if (st == SENSOR_OK) *ready = (status & 0x01U) != 0U;
+    return st;
+}
+
+Sensor_Status_t MPU_ReadRaw_Blocking(MPU9250_Handle_t *dev) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
-    uint8_t buf[MPU9265_DMA_BUF_LEN];
-    Sensor_Status_t st = mpu_read_regs(dev, MPU_REG_ACCEL_XOUT_H, buf, MPU9265_DMA_BUF_LEN);
+    dev->data_ready = false;
+    dev->data.valid = false;
+    uint8_t buf[MPU9250_BURST_LEN];
+    Sensor_Status_t st = MPU9250_ReadRegisters(dev, MPU_REG_ACCEL_XOUT_H, buf, MPU9250_BURST_LEN);
     if (st != SENSOR_OK) return st;
     mpu_unpack_14bytes(dev, buf);
     dev->data_ready = true;
     return SENSOR_OK;
 }
 
-Sensor_Status_t MPU_ReadAll_DMA_Start(MPU9265_Handle_t *dev, DMA_Stream_TypeDef *dma_rx_stream, uint32_t dma_channel) {
-    if (dev == NULL || dma_rx_stream == NULL) return SENSOR_ERR_PARAM;
-    if (dev->dma_busy) return SENSOR_BUSY;
-    dev->dma_busy = true;
-    Drv_Status_t st = I2C_MemRead_DMA_Start(dev->bus, dma_rx_stream, dma_channel,
-                                            dev->dev_addr, MPU_REG_ACCEL_XOUT_H,
-                                            dev->dma_buf, MPU9265_DMA_BUF_LEN);
-    if (st != DRV_OK) {
-        dev->dma_busy = false;
-        return drv_to_sensor_status(st);
-    }
-    return SENSOR_OK;
-}
-
-void MPU_DMA_RxCpltCallback(MPU9265_Handle_t *dev) {
-    if (dev == NULL) return;
-    I2C_DMA_RxComplete(dev->bus);
-    mpu_unpack_14bytes(dev, dev->dma_buf);
-    dev->dma_busy   = false;
-    dev->data_ready = true;
-}
-
-void MPU_EXTI_Callback(MPU9265_Handle_t *dev) {
+void MPU_EXTI_Callback(MPU9250_Handle_t *dev) {
     if (dev == NULL) return;
     dev->int_flag = true;
 }
 
-void MPU_ParseRawToSI(MPU9265_Handle_t *dev, uint32_t timestamp_ms) {
-    if (dev == NULL) return;
+void MPU_ParseRawToSI(MPU9250_Handle_t *dev, uint32_t timestamp_ms) {
+    if (dev == NULL || !dev->data_ready || dev->accel_lsb_per_g <= 0.0f || dev->gyro_lsb_per_dps <= 0.0f) return;
     dev->data.accel_g.x = (((float)dev->raw.accel.x / dev->accel_lsb_per_g) - dev->calib.accel_bias_g.x) * dev->calib.accel_scale.x;
     dev->data.accel_g.y = (((float)dev->raw.accel.y / dev->accel_lsb_per_g) - dev->calib.accel_bias_g.y) * dev->calib.accel_scale.y;
     dev->data.accel_g.z = (((float)dev->raw.accel.z / dev->accel_lsb_per_g) - dev->calib.accel_bias_g.z) * dev->calib.accel_scale.z;
@@ -308,97 +321,17 @@ void MPU_ParseRawToSI(MPU9265_Handle_t *dev, uint32_t timestamp_ms) {
 
     dev->data.temp_c       = ((float)dev->raw.temp / 333.87f) + 21.0f;
     dev->data.timestamp_ms = timestamp_ms;
+    dev->data.valid        = true;
     dev->data_ready        = false;
 }
 
-float MPU_GetAccelMagnitude(const MPU9265_Data_t *data) {
+float MPU_GetAccelMagnitude(const IMU_Data_t *data) {
     if (data == NULL) return 0.0f;
     return sqrtf(data->accel_g.x * data->accel_g.x +
                  data->accel_g.y * data->accel_g.y +
                  data->accel_g.z * data->accel_g.z);
 }
 
-float MPU_GetTempC(const MPU9265_Handle_t *dev) {
+float MPU_GetTempC(const MPU9250_Handle_t *dev) {
     return (dev != NULL) ? dev->data.temp_c : 0.0f;
-}
-
-static float ak8963_asa[3]  = {1.0f, 1.0f, 1.0f};
-static float ak8963_bias[3] = {0.0f, 0.0f, 0.0f};
-
-Sensor_Status_t MPU_Mag_EnableBypass(MPU9265_Handle_t *dev, bool enable) {
-    if (dev == NULL) return SENSOR_ERR_PARAM;
-    return mpu_write_reg(dev, MPU_REG_INT_PIN_CFG, enable ? 0x02U : 0x00U);
-}
-
-Sensor_Status_t MPU_Mag_Init(MPU9265_Handle_t *dev) {
-    if (dev == NULL) return SENSOR_ERR_PARAM;
-    Sensor_Status_t st = MPU_Mag_EnableBypass(dev, true);
-    if (st != SENSOR_OK) return st;
-
-    uint8_t wia = 0U;
-    if (I2C_MemRead_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_WIA, &wia, 1U) != DRV_OK) return SENSOR_ERR_BUS;
-    if (wia != AK8963_WHO_AM_I_VAL) return SENSOR_ERR_ID;
-
-    uint8_t cmd = 0x00U;
-    I2C_MemWrite_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_CNTL1, &cmd, 1U);
-    Delay_ms(10U);
-    cmd = 0x0FU;
-    I2C_MemWrite_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_CNTL1, &cmd, 1U);
-    Delay_ms(10U);
-
-    uint8_t raw_asa[3] = {128U, 128U, 128U};
-    if (I2C_MemRead_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_ASAX, raw_asa, 3U) == DRV_OK) {
-        for (int i = 0; i < 3; i++) ak8963_asa[i] = (((float)raw_asa[i] - 128.0f) / 256.0f) + 1.0f;
-    }
-
-    cmd = 0x00U;
-    I2C_MemWrite_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_CNTL1, &cmd, 1U);
-    Delay_ms(10U);
-    cmd = 0x16U;
-    if (I2C_MemWrite_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_CNTL1, &cmd, 1U) != DRV_OK) return SENSOR_ERR_BUS;
-    Delay_ms(10U);
-    return SENSOR_OK;
-}
-
-Sensor_Status_t MPU_Mag_ReadRaw(MPU9265_Handle_t *dev) {
-    if (dev == NULL) return SENSOR_ERR_PARAM;
-    uint8_t st1 = 0U;
-    if (I2C_MemRead_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_ST1, &st1, 1U) != DRV_OK) return SENSOR_ERR_BUS;
-    if ((st1 & 0x01U) == 0U) return SENSOR_ERR_NOT_READY;
-
-    uint8_t buf[7];
-    if (I2C_MemRead_Blocking(dev->bus, AK8963_I2C_ADDR, AK8963_REG_HXL, buf, 7U) != DRV_OK) return SENSOR_ERR_BUS;
-    if ((buf[6] & 0x08U) != 0U) return SENSOR_ERR_NOT_READY;
-
-    dev->raw.mag.x = (int16_t)((uint16_t)buf[1] << 8 | buf[0]);
-    dev->raw.mag.y = (int16_t)((uint16_t)buf[3] << 8 | buf[2]);
-    dev->raw.mag.z = (int16_t)((uint16_t)buf[5] << 8 | buf[4]);
-
-    const float scale = 4912.0f / 32760.0f;
-    dev->data.mag_uT.x = ((float)dev->raw.mag.x * scale * ak8963_asa[0]) - ak8963_bias[0];
-    dev->data.mag_uT.y = ((float)dev->raw.mag.y * scale * ak8963_asa[1]) - ak8963_bias[1];
-    dev->data.mag_uT.z = ((float)dev->raw.mag.z * scale * ak8963_asa[2]) - ak8963_bias[2];
-    return SENSOR_OK;
-}
-
-Sensor_Status_t MPU_Mag_Calibrate(MPU9265_Handle_t *dev, uint16_t num_samples) {
-    if (dev == NULL || num_samples == 0U) return SENSOR_ERR_PARAM;
-    float min_v[3] = {1e6f, 1e6f, 1e6f}, max_v[3] = {-1e6f, -1e6f, -1e6f};
-    ak8963_bias[0] = ak8963_bias[1] = ak8963_bias[2] = 0.0f;
-    uint16_t collected = 0U;
-    uint32_t start = GetTick_ms();
-    while (collected < num_samples && (GetTick_ms() - start) < 15000U) {
-        if (MPU_Mag_ReadRaw(dev) == SENSOR_OK) {
-            float v[3] = {dev->data.mag_uT.x, dev->data.mag_uT.y, dev->data.mag_uT.z};
-            for (int i = 0; i < 3; i++) {
-                if (v[i] < min_v[i]) min_v[i] = v[i];
-                if (v[i] > max_v[i]) max_v[i] = v[i];
-            }
-            collected++;
-        }
-        Delay_ms(10U);
-    }
-    if (collected == 0U) return SENSOR_ERR_TIMEOUT;
-    for (int i = 0; i < 3; i++) ak8963_bias[i] = 0.5f * (max_v[i] + min_v[i]);
-    return SENSOR_OK;
 }

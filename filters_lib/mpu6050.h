@@ -2,7 +2,8 @@
 #ifndef MPU6050_H
 #define MPU6050_H
 #include <stdint.h>
-#include "imu_filter.h"
+
+typedef struct { float ax, ay, az, gx, gy, gz; } ImuSample;   /* g, deg/s */
 
 #define MPU_ADDR7    0x68      /* AD0 pin low; 0x69 if AD0 high */
 #define ACC_LSB_PER_G   4096.0f   /* +/-8 g: wide enough that fall impacts don't clip */

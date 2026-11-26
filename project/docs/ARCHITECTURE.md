@@ -27,4 +27,4 @@ Peripheral and sensor drivers can use CMSIS. Processing and classification may u
 | Features and classifier history | Each P2 or P3 context has one writer and is passed by the application, with no shared global state between contexts. |
 | Published `SystemState_t` | P4 state manager owns publication. Keep access in one foreground context, or protect multi-field transfer with a bounded critical section or synchronized buffer handoff. A volatile qualifier alone does not make a copy atomic. |
 
-The existing firmware entry point remains a polling bring-up application. The managers, processing and classification modules are pending. [Integration contracts](INTEGRATION.md)
+The firmware entry point is a polling bring-up application. It feeds the IMU and PPG filters from the existing drivers and reports their outputs through UART diagnostics. The managers, feature windows and classification modules are pending. [Integration contracts](INTEGRATION.md)

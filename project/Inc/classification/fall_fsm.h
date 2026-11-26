@@ -1,37 +1,21 @@
 #ifndef FALL_FSM_H
 #define FALL_FSM_H
 
-#include <stdint.h>
-#include <stdbool.h>
-
+#include "app_types.h"
 
 /* =========================================
-   1. FALL DETECTION STATES
-   ========================================= */
-
-typedef enum
-{
-    FALL_STATE_MONITORING = 0,
-    FALL_STATE_IMPACT_VERIFY,
-    FALL_STATE_INACTIVITY_CHECK,
-    FALL_STATE_ALERT_ACTIVE
-
-} FallState_t;
-
-
-/* =========================================
-   2. INPUT FEATURES FROM OTHER MODULES
+   INPUT FEATURES FROM OTHER MODULES
    ========================================= */
 
 typedef struct
 {
-    /* MPU6050 features */
+    /* Fast inertial evidence and a separate motion window. */
 
-    float accel_mag_g;
-    float jerk_g_per_s;
+    float accel_mag_g;       /* Fast total acceleration magnitude, including gravity. */
+    float jerk_g_per_s;      /* Rate of change of the fast magnitude. Either sign is accepted. */
     float gyro_mag_dps;
-    float tilt_change_deg;
-    float motion_rms_g;
+    float tilt_change_deg;   /* Angle change relative to the pose around event onset. */
+    float motion_rms_g;      /* RMS of gravity-removed acceleration over a recent window. */
 
     /* BMP280 */
 
@@ -61,12 +45,12 @@ typedef struct
 
 
 /* =========================================
-   3. FSM OUTPUT
+   FSM OUTPUT
    ========================================= */
 
 typedef struct
 {
-    FallState_t state;
+    Fall_State_t state;
 
     bool alert_active;
 
@@ -82,16 +66,18 @@ typedef struct
 
 
 /* =========================================
-   4. FSM INTERNAL VARIABLES
+   FSM INTERNAL VARIABLES
    ========================================= */
 
 typedef struct
 {
-    FallState_t current_state;
+    Fall_State_t current_state;
 
     uint32_t state_enter_ms;
     uint32_t event_timestamp_ms;
     uint32_t confirmation_timestamp_ms;
+    uint32_t last_confirmed_event_ms;
+    bool last_confirmed_event_valid;
 
 
     /* Freefall timing */
@@ -139,12 +125,15 @@ typedef struct
 
 
 /* =========================================
-   5. FUNCTION DECLARATIONS
+   FUNCTION DECLARATIONS
    ========================================= */
 
 void FallFSM_Init(FallFSM_t *fsm);
 
 
+/* Update on a wrapping monotonic millisecond clock at the fast IMU cadence.
+ * Clear validity flags for unavailable or stale evidence. Pass NULL on
+ * a missing update, or pass a record with only alert_acknowledged set. */
 void FallFSM_Update(
     FallFSM_t *fsm,
     const FallFSM_Input_t *features,
@@ -157,7 +146,11 @@ FallFSM_Output_t FallFSM_GetOutput(
 );
 
 
-const char* FallFSM_StateName(FallState_t state);
+/* Copy the fall state and most recent confirmed event into a shared snapshot.
+ * The caller sets the snapshot timestamp. The event survives acknowledgment. */
+void FallFSM_Publish(const FallFSM_t *fsm, Classification_t *classification);
+
+const char* FallFSM_StateName(Fall_State_t state);
 
 
 #endif /* FALL_FSM_H */

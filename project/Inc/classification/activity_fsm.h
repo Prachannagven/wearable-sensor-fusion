@@ -1,53 +1,22 @@
-
 #ifndef ACTIVITY_FSM_H
 #define ACTIVITY_FSM_H
 
-#include <stdint.h>
-#include <stdbool.h>
+#include "app_types.h"
 
 /* =========================================
-   1. ACTIVITY STATE DEFINITIONS
-   ========================================= */
-
-typedef enum
-{
-    ACT_UNKNOWN = 0,
-    ACT_STANDING_STILL,
-    ACT_WALKING,
-    ACT_WALKING_UPSTAIRS,
-    ACT_WALKING_DOWNSTAIRS,
-    ACT_RUNNING
-
-} ActivityState_t;
-
-
-/* =========================================
-   2. DIRECTION DEFINITIONS
-   ========================================= */
-
-typedef enum
-{
-    DIR_UNKNOWN = 0,
-    DIR_FORWARD,
-    DIR_BACKWARD
-
-} Direction_t;
-
-
-/* =========================================
-   3. INPUT FEATURES FROM OTHER MODULES
+   INPUT FEATURES FROM OTHER MODULES
    ========================================= */
 
 typedef struct
 {
-    float accel_rms_g;
-    float impact_peak_g;
+    float accel_rms_g;       /* RMS of gravity-removed acceleration over the window. */
+    float impact_peak_g;    /* Peak gravity-removed acceleration over the window. */
 
     float cadence_spm;
 
-    float altitude_rate_mps;
+    float altitude_rate_mps; /* Positive for ascent. */
 
-    float direction_score;
+    float direction_score;   /* Normalized to [-1, 1], positive for forward. */
 
     /* Data validity flags */
 
@@ -61,13 +30,13 @@ typedef struct
 
 
 /* =========================================
-   4. FSM OUTPUT
+   FSM OUTPUT
    ========================================= */
 
 typedef struct
 {
-    ActivityState_t state;
-    Direction_t direction;
+    Activity_State_t state;
+    Movement_Direction_t direction;
 
     float confidence;
     float direction_confidence;
@@ -76,20 +45,20 @@ typedef struct
 
 
 /* =========================================
-   5. FSM INTERNAL VARIABLES
+   FSM INTERNAL VARIABLES
    ========================================= */
 
 typedef struct
 {
     /* Current and pending activity */
 
-    ActivityState_t current_state;
-    ActivityState_t pending_state;
+    Activity_State_t current_state;
+    Activity_State_t pending_state;
 
     /* Current and pending direction */
 
-    Direction_t current_direction;
-    Direction_t pending_direction;
+    Movement_Direction_t current_direction;
+    Movement_Direction_t pending_direction;
 
     /* Timing variables for dwell */
 
@@ -112,14 +81,15 @@ typedef struct
 
 
 /* =========================================
-   6. FUNCTION DECLARATIONS
+   FUNCTION DECLARATIONS
    ========================================= */
 
 /* Initialize FSM */
 void ActivityFSM_Init(ActivityFSM_t *fsm);
 
 
-/* Process sensor features and update state */
+/* Update with a fresh activity window. Use a wrapping monotonic millisecond
+ * clock. Pass NULL or clear the corresponding flags when inputs expire. */
 void ActivityFSM_Update(
     ActivityFSM_t *fsm,
     const ActivityFeatures_t *features,
@@ -133,9 +103,13 @@ ActivityFSM_Output_t ActivityFSM_GetOutput(
 );
 
 
-/* Convert state/direction to readable strings */
-const char* ActivityFSM_StateName(ActivityState_t state);
+/* Copy the activity, direction, and confidence into a shared snapshot.
+ * The caller sets the snapshot timestamp. */
+void ActivityFSM_Publish(const ActivityFSM_t *fsm, Classification_t *classification);
 
-const char* ActivityFSM_DirectionName(Direction_t direction);
+/* Convert state/direction to readable strings */
+const char* ActivityFSM_StateName(Activity_State_t state);
+
+const char* ActivityFSM_DirectionName(Movement_Direction_t direction);
 
 #endif /* ACTIVITY_FSM_H */

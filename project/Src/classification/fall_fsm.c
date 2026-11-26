@@ -1,5 +1,6 @@
 
-#include "fall_fsm.h"
+#include "classification/fall_fsm.h"
+#include <math.h>
 #include <stddef.h>
 
 
@@ -93,7 +94,7 @@ static float abs_float(float x)
 
 static void enter_state(
     FallFSM_t *fsm,
-    FallState_t new_state,
+    Fall_State_t new_state,
     uint32_t now_ms)
 {
     fsm->current_state = new_state;
@@ -126,6 +127,8 @@ void FallFSM_Init(FallFSM_t *fsm)
 
     fsm->event_timestamp_ms = 0;
     fsm->confirmation_timestamp_ms = 0;
+    fsm->last_confirmed_event_ms = 0;
+    fsm->last_confirmed_event_valid = false;
 
 
     /* Freefall timer */
@@ -283,7 +286,7 @@ static bool detect_impact_candidate(
 
     /* 1. Sudden acceleration peak */
 
-    if (f->accel_valid)
+    if (f->accel_valid && isfinite(f->accel_mag_g))
     {
         if (f->accel_mag_g >= IMPACT_CANDIDATE_G)
         {
@@ -294,7 +297,7 @@ static bool detect_impact_candidate(
 
     /* 2. Sudden acceleration change */
 
-    if (f->jerk_valid)
+    if (f->jerk_valid && isfinite(f->jerk_g_per_s))
     {
         if (abs_float(f->jerk_g_per_s) >=
             JERK_CANDIDATE_G_PER_S)
@@ -306,7 +309,7 @@ static bool detect_impact_candidate(
 
     /* 3. Sustained freefall-like condition */
 
-    if (f->accel_valid &&
+    if (f->accel_valid && f->accel_mag_g >= 0.0f &&
         f->accel_mag_g <= FREEFALL_ACCEL_MAX_G)
     {
         if (!fsm->freefall_timer_active)
@@ -364,7 +367,7 @@ static void start_fall_verification(
 
     /* Capture altitude at event */
 
-    if (f->altitude_valid)
+    if (f->altitude_valid && isfinite(f->altitude_m))
     {
         fsm->event_altitude_m = f->altitude_m;
         fsm->event_altitude_valid = true;
@@ -415,7 +418,7 @@ static bool verify_fall_event(
     /* Corroborating acceleration peak */
 
     if (!fsm->candidate_was_high_impact &&
-        f->accel_valid)
+        f->accel_valid && isfinite(f->accel_mag_g))
     {
         if (f->accel_mag_g >= VERIFY_IMPACT_PEAK_G)
         {
@@ -426,7 +429,7 @@ static bool verify_fall_event(
 
     /* Angular velocity */
 
-    if (f->gyro_valid)
+    if (f->gyro_valid && isfinite(f->gyro_mag_dps))
     {
         if (f->gyro_mag_dps >=
             GYRO_CORROBORATION_DPS)
@@ -438,7 +441,7 @@ static bool verify_fall_event(
 
     /* Orientation change */
 
-    if (f->tilt_valid)
+    if (f->tilt_valid && isfinite(f->tilt_change_deg))
     {
         if (abs_float(f->tilt_change_deg) >=
             TILT_CHANGE_THRESHOLD_DEG)
@@ -450,7 +453,7 @@ static bool verify_fall_event(
 
     /* Dynamic motion */
 
-    if (f->motion_valid)
+    if (f->motion_valid && isfinite(f->motion_rms_g))
     {
         if (f->motion_rms_g >=
             MOTION_CORROBORATION_RMS_G)
@@ -485,7 +488,7 @@ static void update_supporting_evidence(
 {
     /* BMP280: Compare current altitude with event altitude */
 
-    if (f->altitude_valid &&
+    if (f->altitude_valid && isfinite(f->altitude_m) &&
         fsm->event_altitude_valid)
     {
         if (abs_float(
@@ -538,7 +541,10 @@ void FallFSM_Update(
     case FALL_STATE_MONITORING:
     {
         if (features == NULL)
+        {
+            fsm->freefall_timer_active = false;
             return;
+        }
 
 
         /* Update pre-event pulse baseline */
@@ -572,6 +578,12 @@ void FallFSM_Update(
 
     case FALL_STATE_IMPACT_VERIFY:
     {
+        if ((uint32_t)(current_time_ms - fsm->state_enter_ms) >= IMPACT_VERIFY_WINDOW_MS)
+        {
+            reset_to_monitoring(fsm, current_time_ms);
+            break;
+        }
+
         if (features != NULL)
         {
             /* Update supporting sensor information */
@@ -600,18 +612,6 @@ void FallFSM_Update(
             }
         }
 
-
-        /* Verification expired: reject candidate */
-
-        if ((uint32_t)(current_time_ms -
-            fsm->state_enter_ms) >=
-            IMPACT_VERIFY_WINDOW_MS)
-        {
-            reset_to_monitoring(
-                fsm,
-                current_time_ms
-            );
-        }
 
         break;
     }
@@ -650,7 +650,7 @@ void FallFSM_Update(
 
         if (features == NULL ||
             !features->motion_valid ||
-            features->motion_rms_g < 0.0f)
+            !isfinite(features->motion_rms_g) || features->motion_rms_g < 0.0f)
         {
             /*
                Missing motion evidence cannot be counted
@@ -751,6 +751,8 @@ void FallFSM_Update(
 
                 fsm->confirmation_timestamp_ms =
                     current_time_ms;
+                fsm->last_confirmed_event_ms = fsm->event_timestamp_ms;
+                fsm->last_confirmed_event_valid = true;
 
                 fsm->still_timer_active = false;
                 fsm->motion_timer_active = false;
@@ -855,12 +857,24 @@ FallFSM_Output_t FallFSM_GetOutput(
 }
 
 
+void FallFSM_Publish(const FallFSM_t *fsm, Classification_t *classification)
+{
+    if (classification == NULL)
+        return;
+
+    classification->fall_state = fsm != NULL ? fsm->current_state : FALL_STATE_MONITORING;
+    classification->fall_event_valid = fsm != NULL && fsm->last_confirmed_event_valid;
+    classification->fall_event_ms = classification->fall_event_valid
+        ? fsm->last_confirmed_event_ms : 0U;
+}
+
+
 /* ============================================================
    12. STATE NAME CONVERSION
    ============================================================ */
 
 
-const char* FallFSM_StateName(FallState_t state)
+const char* FallFSM_StateName(Fall_State_t state)
 {
     switch (state)
     {

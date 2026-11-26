@@ -1,5 +1,6 @@
 
-#include "activity_fsm.h"
+#include "classification/activity_fsm.h"
+#include <math.h>
 #include <stddef.h>
 
 
@@ -153,7 +154,7 @@ void ActivityFSM_Init(ActivityFSM_t *fsm)
    4. Unknown
    ============================================================ */
 
-static ActivityState_t classify_activity(
+static Activity_State_t classify_activity(
     const ActivityFSM_t *fsm,
     const ActivityFeatures_t *f)
 {
@@ -176,11 +177,6 @@ static ActivityState_t classify_activity(
     accel = f->accel_rms_g;
     cadence = f->cadence_spm;
     altitude = f->altitude_rate_mps;
-
-    /* Reject impossible core feature values */
-
-    if (accel < 0.0f || cadence < 0.0f)
-        return ACT_UNKNOWN;
 
     was_still =
         (fsm->current_state == ACT_STANDING_STILL);
@@ -234,7 +230,7 @@ static ActivityState_t classify_activity(
 
     if (cadence >= run_cadence_limit)
     {
-        if (f->impact_valid &&
+        if (f->impact_valid && isfinite(f->impact_peak_g) &&
             f->impact_peak_g >= run_impact_limit)
         {
             return ACT_RUNNING;
@@ -265,11 +261,11 @@ static ActivityState_t classify_activity(
     /* ------------------------------------------------
        STEP 4: STAIR / LEVEL WALKING CLASSIFICATION
 
-       Altitude information is essential here.
+       Altitude distinguishes stairs from walking when available.
        ------------------------------------------------ */
 
-    if (!f->altitude_valid)
-        return ACT_UNKNOWN;
+    if (!f->altitude_valid || !isfinite(altitude))
+        return ACT_WALKING;
 
 
     /* Hysteresis for existing upstairs state */
@@ -337,7 +333,7 @@ static ActivityState_t classify_activity(
    ============================================================ */
 
 static float calculate_confidence(
-    ActivityState_t state,
+    Activity_State_t state,
     const ActivityFeatures_t *f)
 {
     float score1;
@@ -369,6 +365,8 @@ static float calculate_confidence(
                 WALK_CADENCE_ENTER,
                 RUN_CADENCE_ENTER
             );
+            if (!f->altitude_valid || !isfinite(f->altitude_rate_mps))
+                return score1;
 
             score2 = 1.0f - normalize_float(
                 abs_float(f->altitude_rate_mps),
@@ -434,7 +432,7 @@ static float calculate_confidence(
    Only walking and running have a forward/backward direction.
    ============================================================ */
 
-static Direction_t classify_direction(
+static Movement_Direction_t classify_direction(
     const ActivityFSM_t *fsm,
     const ActivityFeatures_t *f)
 {
@@ -458,7 +456,7 @@ static Direction_t classify_direction(
 
     /* Reject scores outside the agreed normalized range */
 
-    if (score < -1.0f || score > 1.0f)
+    if (!isfinite(score) || score < -1.0f || score > 1.0f)
         return DIR_UNKNOWN;
 
 
@@ -503,7 +501,7 @@ static void update_direction(
     const ActivityFeatures_t *f,
     uint32_t now_ms)
 {
-    Direction_t candidate;
+    Movement_Direction_t candidate;
 
     if (fsm->current_state != ACT_WALKING &&
         fsm->current_state != ACT_RUNNING)
@@ -597,7 +595,7 @@ void ActivityFSM_Update(
     const ActivityFeatures_t *features,
     uint32_t current_time_ms)
 {
-    ActivityState_t candidate;
+    Activity_State_t candidate;
 
     uint32_t required_dwell;
 
@@ -615,7 +613,9 @@ void ActivityFSM_Update(
 
     if (features == NULL ||
         !features->accel_valid ||
-        !features->cadence_valid)
+        !features->cadence_valid ||
+        !isfinite(features->accel_rms_g) || features->accel_rms_g < 0.0f ||
+        !isfinite(features->cadence_spm) || features->cadence_spm < 0.0f)
     {
         if (!fsm->invalid_timer_active)
         {
@@ -628,6 +628,7 @@ void ActivityFSM_Update(
 
         fsm->current_direction = DIR_UNKNOWN;
         fsm->direction_confidence = 0.0f;
+        fsm->confidence = 0.0f;
 
         /* Return to UNKNOWN if data remains unavailable */
 
@@ -636,8 +637,6 @@ void ActivityFSM_Update(
         {
             fsm->current_state = ACT_UNKNOWN;
             fsm->pending_state = ACT_UNKNOWN;
-
-            fsm->confidence = 0.0f;
         }
 
         return;
@@ -763,12 +762,24 @@ ActivityFSM_Output_t ActivityFSM_GetOutput(
     return output;
 }
 
+void ActivityFSM_Publish(const ActivityFSM_t *fsm, Classification_t *classification)
+{
+    if (classification == NULL)
+        return;
+
+    const ActivityFSM_Output_t output = ActivityFSM_GetOutput(fsm);
+    classification->activity = output.state;
+    classification->direction = output.direction;
+    classification->confidence_pct =
+        (uint8_t)(100.0f * output.confidence + 0.5f);
+}
+
 
 /* ============================================================
    10. STATE NAME CONVERSION
    ============================================================ */
 
-const char* ActivityFSM_StateName(ActivityState_t state)
+const char* ActivityFSM_StateName(Activity_State_t state)
 {
     switch (state)
     {
@@ -798,7 +809,7 @@ const char* ActivityFSM_StateName(ActivityState_t state)
    11. DIRECTION NAME CONVERSION
    ============================================================ */
 
-const char* ActivityFSM_DirectionName(Direction_t direction)
+const char* ActivityFSM_DirectionName(Movement_Direction_t direction)
 {
     switch (direction)
     {

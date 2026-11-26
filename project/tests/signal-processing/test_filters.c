@@ -23,6 +23,11 @@ static void test_imu(void) {
     assert(ImuFilter_Update(&filter, &sample, &output));
     assert(fabsf(output.gyro_dps.x) < 0.001f);
     assert(output.orientation.valid && output.orientation.timestamp_ms == sample.timestamp_ms);
+    assert(output.orientation.quaternion_valid);
+    assert(fabsf(output.orientation.attitude.w * output.orientation.attitude.w +
+                 output.orientation.attitude.x * output.orientation.attitude.x +
+                 output.orientation.attitude.y * output.orientation.attitude.y +
+                 output.orientation.attitude.z * output.orientation.attitude.z - 1.0f) < 0.001f);
     assert(output.tilt_from_rest_deg < 0.1f);
     assert(output.impact_magnitude_rate_g_s == 0.0f);
 

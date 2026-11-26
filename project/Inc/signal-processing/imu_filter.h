@@ -26,8 +26,7 @@ typedef struct {
     Median3 median[6];
     MovAvg average[6];
     Ema impact[3];
-    CompFilter roll;
-    CompFilter pitch;
+    MadgwickFilter orientation_filter;
     uint32_t last_sample_ms;
     float previous_impact_g;
     bool have_sample;

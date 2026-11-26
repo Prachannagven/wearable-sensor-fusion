@@ -5,8 +5,8 @@ Most hardware-independent processing modules are pending. The existing magnetome
 | Module | Intended inputs and outputs |
 | --- | --- |
 | Calibration | Magnetic extrema to per-axis hard-iron midpoint bias is available. The caller collects fresh samples while rotating across all axes. The IMU filter collects 500 stationary samples at startup for gyro bias and its resting gravity reference. |
-| Filters | Median, moving-average, exponential and complementary filters back the IMU and PPG paths. IMU integration uses elapsed sample time. PPG smoothing uses FIFO order and the configured sample rate. |
-| Orientation | The IMU complementary filter publishes pitch, roll and tilt relative to the resting reference. Quaternion and magnetic fusion are pending. |
+| Filters | Median, moving-average, exponential and Madgwick filters back the IMU and PPG paths. IMU integration uses elapsed sample time. PPG smoothing uses FIFO order and the configured sample rate. |
+| Orientation | The 6-axis IMU Madgwick filter publishes a normalized quaternion, pitch, roll and tilt relative to the resting reference. Magnetometer-assisted heading remains pending. |
 | Step detection | Filtered dynamic acceleration to cumulative steps and recent cadence in steps/min. Account for startup and long pauses. |
 | Altitude | Compensated pressure and a valid baseline to relative altitude in meters and trend in meters/s. |
 | Feature extraction | IMU, orientation, steps and altitude to `MotionFeatures_t`; emit fast impact evidence before slower aggregation. |

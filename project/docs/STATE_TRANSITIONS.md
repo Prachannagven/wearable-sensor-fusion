@@ -1,6 +1,6 @@
 # Activity and emergency state transitions
 
-The interfaces and transitions here are intended behavior. Classifiers and thresholds still require implementation and validation with labeled trials.
+The classifiers implement these transitions. Thresholds still require validation with labeled trials.
 
 ## Activity and direction
 

@@ -3,6 +3,7 @@
 #ifndef FILTERS_H
 #define FILTERS_H
 #include <stdint.h>
+#include <stdbool.h>
 
 /* ---- Moving average of the last n samples (n <= MA_MAX) ---- */
 #define MA_MAX 32
@@ -26,10 +27,16 @@ typedef struct { float b[5]; uint8_t count, idx; } Median5;
 void  Median5_Init(Median5 *f);
 float Median5_Update(Median5 *f, float x);
 
-/* ---- Complementary filter for one tilt angle (degrees) ----
- * angle = k*(angle + gyro_dps*dt) + (1-k)*accel_angle  (k ~ 0.98) */
-typedef struct { float k, angle; } CompFilter;
-void  Comp_Init(CompFilter *f, float k, float start_angle_deg);
-float Comp_Update(CompFilter *f, float gyro_dps, float accel_angle_deg, float dt);
+/* ---- Madgwick 6-axis orientation filter ----
+ * The quaternion maps sensor-frame vectors into the reference frame. Gyro
+ * input is in radians/s, accelerometer input is in g, and dt is in seconds. */
+typedef struct {
+    float beta;
+    float q0, q1, q2, q3;
+} MadgwickFilter;
+void Madgwick_Init(MadgwickFilter *f, float beta, float ax, float ay, float az);
+bool Madgwick_UpdateIMU(MadgwickFilter *f,
+                        float gx, float gy, float gz,
+                        float ax, float ay, float az, float dt);
 
 #endif

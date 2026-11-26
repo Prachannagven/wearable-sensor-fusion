@@ -11,14 +11,6 @@ static float magnitude(Vec3f_t v) {
     return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
 }
 
-static float roll_from_accel(Vec3f_t a) {
-    return atan2f(a.y, a.z) * RAD_TO_DEG;
-}
-
-static float pitch_from_accel(Vec3f_t a) {
-    return atan2f(-a.x, sqrtf(a.y * a.y + a.z * a.z)) * RAD_TO_DEG;
-}
-
 static bool vector_is_finite(Vec3f_t v) {
     return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
 }
@@ -29,8 +21,8 @@ static void reset_history(ImuFilter_t *filter, Vec3f_t accel_g) {
         MovAvg_Init(&filter->average[i], 5);
     }
     for (unsigned i = 0; i < 3; ++i) Ema_Init(&filter->impact[i], 0.6f);
-    Comp_Init(&filter->roll, 0.98f, roll_from_accel(accel_g));
-    Comp_Init(&filter->pitch, 0.98f, pitch_from_accel(accel_g));
+    Madgwick_Init(&filter->orientation_filter, 0.08f,
+                  accel_g.x, accel_g.y, accel_g.z);
 }
 
 void ImuFilter_Init(ImuFilter_t *filter) {
@@ -105,11 +97,23 @@ bool ImuFilter_Update(ImuFilter_t *filter, const IMU_Data_t *sample, ImuFilterOu
     const float impact_rate = have_previous_impact ? (impact_g - filter->previous_impact_g) / dt : 0.0f;
     filter->previous_impact_g = impact_g;
 
-    const float roll = Comp_Update(&filter->roll, smoothed[3], roll_from_accel(accel), dt);
-    const float pitch = Comp_Update(&filter->pitch, smoothed[4], pitch_from_accel(accel), dt);
-    const float r = roll * DEG_TO_RAD;
-    const float p = pitch * DEG_TO_RAD;
-    const Vec3f_t estimated_gravity = {-sinf(p), sinf(r) * cosf(p), cosf(r) * cosf(p)};
+    const bool orientation_ok = Madgwick_UpdateIMU(
+        &filter->orientation_filter,
+        smoothed[3] * DEG_TO_RAD, smoothed[4] * DEG_TO_RAD, smoothed[5] * DEG_TO_RAD,
+        accel.x, accel.y, accel.z, dt);
+    const float q0 = filter->orientation_filter.q0;
+    const float q1 = filter->orientation_filter.q1;
+    const float q2 = filter->orientation_filter.q2;
+    const float q3 = filter->orientation_filter.q3;
+    const float roll = atan2f(2.0f * (q0 * q1 + q2 * q3),
+                              1.0f - 2.0f * (q1 * q1 + q2 * q2)) * RAD_TO_DEG;
+    const float pitch = asinf(fmaxf(-1.0f, fminf(1.0f,
+                              2.0f * (q0 * q2 - q3 * q1)))) * RAD_TO_DEG;
+    const Vec3f_t estimated_gravity = {
+        2.0f * (q1 * q3 - q0 * q2),
+        2.0f * (q0 * q1 + q2 * q3),
+        1.0f - 2.0f * (q1 * q1 + q2 * q2)
+    };
     const float dot = estimated_gravity.x * filter->resting_gravity.x +
                       estimated_gravity.y * filter->resting_gravity.y +
                       estimated_gravity.z * filter->resting_gravity.z;
@@ -121,7 +125,12 @@ bool ImuFilter_Update(ImuFilter_t *filter, const IMU_Data_t *sample, ImuFilterOu
         .impact_magnitude_g = impact_g,
         .impact_magnitude_rate_g_s = impact_rate,
         .orientation = {
-            .timestamp_ms = sample->timestamp_ms, .pitch_deg = pitch, .roll_deg = roll, .valid = true
+            .timestamp_ms = sample->timestamp_ms,
+            .pitch_deg = pitch,
+            .roll_deg = roll,
+            .attitude = {q0, q1, q2, q3},
+            .valid = orientation_ok,
+            .quaternion_valid = orientation_ok
         },
         .tilt_from_rest_deg = acosf(fmaxf(-1.0f, fminf(1.0f, dot))) * RAD_TO_DEG
     };

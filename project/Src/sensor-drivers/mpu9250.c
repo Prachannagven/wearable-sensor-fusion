@@ -90,7 +90,8 @@ Sensor_Status_t MPU_Init(MPU9250_Handle_t *dev, SPI_Bus_t *bus, GPIO_TypeDef *cs
     uint8_t who = 0U;
     st = MPU_WhoAmI(dev, &who);
     if (st != SENSOR_OK) return st;
-    if (who != MPU9250_WHO_AM_I) return SENSOR_ERR_ID;
+    /* The MPU-9255 exposes the same SPI registers used by this driver. */
+    if (who != MPU9250_WHO_AM_I && who != MPU9255_WHO_AM_I) return SENSOR_ERR_ID;
 
     st = MPU_Reset(dev);
     if (st != SENSOR_OK) return st;

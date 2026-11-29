@@ -55,7 +55,7 @@ Use a different output filename for each session. The logger and dashboard each 
 | Check | Expected observation |
 | --- | --- |
 | Clock and SWD | Blinky switches PD12 every 500 ms. The debugger can halt and resume on SWD. |
-| Boot IDs | MPU 0x71, AK 0x48, BMP 0x58, MAX30100 0x11 or 30102 0x15. OLED shows 407 in sensor-test mode. |
+| Boot IDs | MPU-9250 0x71 or MPU-9255 0x73, AK 0x48, BMP 0x58, MAX30100 0x11 or 30102 0x15. OLED shows 407 in sensor-test mode. |
 | UART and GPS | USART3 reports IDs and counters. USART2 accrues valid NMEA checksums, then a position fix outdoors. |
 | I2C timing | Both lines idle high. At 400 kHz rise time is ≤300 ns. Scope the one-, two- and multi-byte reads, including repeated START and final NACK/STOP. |
 | MPU and AK8963 | About 100 samples/s. Verify ±g on each axis and yaw response under known rotations. Remove magnetic evidence and check pitch/roll continuity. |

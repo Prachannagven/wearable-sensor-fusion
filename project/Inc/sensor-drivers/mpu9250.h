@@ -9,6 +9,7 @@ extern "C" {
 #include "periph-drivers/spi.h"
 
 #define MPU9250_WHO_AM_I  0x71U
+#define MPU9255_WHO_AM_I  0x73U
 
 typedef enum {
     MPU_ACCEL_2G  = 0x00,

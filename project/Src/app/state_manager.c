@@ -50,10 +50,16 @@ void StateManager_Imu(StateManager_t *s, const IMU_Data_t *imu) {
     const uint32_t now = imu->timestamp_ms;
     const bool altitude_fresh = m->altitude_valid && now - m->altitude_timestamp_ms <= BARO_STALE_MS;
     const HeartRate_t *pulse = &s->state.heart_rate;
-    if (!fast.orientation.valid) Ema_Init(&s->fall_motion_power, FALL_MOTION_ALPHA);
-    const float dynamic = s->window.dynamics_g;
-    const float fast_rms = fast.orientation.valid
-                           ? sqrtf(Ema_Update(&s->fall_motion_power, dynamic*dynamic)) : 0.0f;
+    if (!fast.jerk_valid) {
+        Ema_Init(&s->fall_motion_power, FALL_MOTION_ALPHA);
+        for (unsigned i = 0U; i < 3U; ++i)
+            Ema_Init(&s->fall_accel_baseline[i], FALL_BASELINE_ALPHA);
+    }
+    const Vec3f_t accel = imu->accel_g;
+    const float dx = accel.x - Ema_Update(&s->fall_accel_baseline[0], accel.x);
+    const float dy = accel.y - Ema_Update(&s->fall_accel_baseline[1], accel.y);
+    const float dz = accel.z - Ema_Update(&s->fall_accel_baseline[2], accel.z);
+    const float fast_rms = sqrtf(Ema_Update(&s->fall_motion_power, dx*dx + dy*dy + dz*dz));
     const Vec3f_t gravity = Orientation_Gravity(fast.orientation.attitude);
     const float dot = s->event_gravity.x*gravity.x + s->event_gravity.y*gravity.y + s->event_gravity.z*gravity.z;
     const FallFSM_Input_t evidence = {
@@ -63,7 +69,7 @@ void StateManager_Imu(StateManager_t *s, const IMU_Data_t *imu) {
         .tilt_change_deg = Orientation_TiltChange(dot),
         .tilt_valid = fast.orientation.valid && s->have_event_gravity,
         .motion_rms_g = fast_rms,
-        .motion_valid = fast.orientation.valid,
+        .motion_valid = fast.jerk_valid,
         .altitude_m = m->relative_altitude_m, .altitude_valid = altitude_fresh,
         .pulse_bpm = pulse->bpm, .pulse_valid = pulse->valid && now - pulse->timestamp_ms <= PPG_BEAT_MAX_MS
     };

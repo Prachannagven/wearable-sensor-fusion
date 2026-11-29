@@ -27,7 +27,7 @@ static void test_last_bpm(void) {
 static void test_fast_fall(void) {
     StateManager_t s;
     StateManager_Init(&s);
-    IMU_Data_t imu = {.valid = true, .accel_g = {0, 0, 1}};
+    IMU_Data_t imu = {.valid = true, .accel_g = {0, 0, 1.106f}};
     for (unsigned i = 0U; i < IMU_CAL_SAMPLES + 100U; ++i) {
         imu.timestamp_ms += 10U;
         StateManager_Imu(&s, &imu);
@@ -39,8 +39,13 @@ static void test_fast_fall(void) {
         StateManager_Imu(&s, &imu);
     }
     assert(s.state.possible_falls == 1U);
-    imu.accel_g.z = 1.0f;
-    for (unsigned i = 0U; i < 400U; ++i) {
+    imu.accel_g.z = 1.106f;
+    for (unsigned i = 0U; i < 550U; ++i) {
+        imu.timestamp_ms += 10U;
+        StateManager_Imu(&s, &imu);
+    }
+    assert(s.state.confirmed_falls == 0U);
+    for (unsigned i = 0U; i < 150U; ++i) {
         imu.timestamp_ms += 10U;
         StateManager_Imu(&s, &imu);
     }

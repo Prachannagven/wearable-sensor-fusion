@@ -20,6 +20,7 @@ typedef struct {
     DirectionEstimator_t direction;
     FallFSM_t fall;
     Ema fall_motion_power;
+    Ema fall_accel_baseline[3];
     Vec3f_t event_gravity;
     uint32_t pose_reference_ms;
     bool have_event_gravity;

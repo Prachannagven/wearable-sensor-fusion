@@ -96,6 +96,8 @@ Sensor_Status_t MPU_SelfTest(MPU9250_Handle_t *dev, float *accel_dev_pct, float 
 /* Polling reads and clears the device data-ready status. */
 Sensor_Status_t MPU_DataReady(MPU9250_Handle_t *dev, bool *ready);
 Sensor_Status_t MPU_ReadRaw_Blocking(MPU9250_Handle_t *dev);
+/* Restore scale registers if they changed and return NOT_READY to discard the current sample. */
+Sensor_Status_t MPU_CheckRanges(MPU9250_Handle_t *dev);
 void            MPU_EXTI_Callback(MPU9250_Handle_t *dev);
 
 void            MPU_ParseRawToSI(MPU9250_Handle_t *dev, uint32_t timestamp_ms);

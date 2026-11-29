@@ -83,6 +83,7 @@ bool SensorManager_Imu(SensorManager_t *s, StateManager_t *state) {
     Sensor_Status_t status = MPU_DataReady(&s->mpu, &ready);
     if (status == SENSOR_OK && !ready) return false;
     if (status == SENSOR_OK) status = MPU_ReadRaw_Blocking(&s->mpu);
+    if (status == SENSOR_OK) status = MPU_CheckRanges(&s->mpu);
     state->state.imu_status = status;
     if (status != SENSOR_OK) return false;
     MPU_ParseRawToSI(&s->mpu, GetTick_ms());

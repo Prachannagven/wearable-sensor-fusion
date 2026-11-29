@@ -85,7 +85,7 @@ void FallFSM_Init(FallFSM_t *fsm)
 
     /* Impact verification */
 
-    fsm->candidate_was_high_impact = false;
+    fsm->candidate_was_hard_jolt = false;
 
 
     /* BMP280 reference */
@@ -142,7 +142,7 @@ static void reset_to_monitoring(
     fsm->motion_timer_active = false;
 
 
-    fsm->candidate_was_high_impact = false;
+    fsm->candidate_was_hard_jolt = false;
 
 
     fsm->event_altitude_m = 0.0f;
@@ -207,25 +207,22 @@ static void update_pulse_baseline(
    ============================================================ */
 
 
+static bool hard_jolt(const FallFSM_Input_t *f)
+{
+    return f->accel_valid && isfinite(f->accel_mag_g) &&
+           (f->accel_mag_g >= IMPACT_CANDIDATE_G ||
+            (f->accel_mag_g >= HARD_JOLT_MIN_ACCEL_G && f->jerk_valid &&
+             isfinite(f->jerk_g_per_s) && f->jerk_g_per_s >= HARD_JOLT_JERK_G_PER_S));
+}
+
 static bool detect_impact_candidate(
     FallFSM_t *fsm,
     const FallFSM_Input_t *f,
     uint32_t now_ms)
 {
-    bool high_impact = false;
+    const bool has_hard_jolt = hard_jolt(f);
     bool high_jerk = false;
     bool freefall = false;
-
-
-    /* 1. Sudden acceleration peak */
-
-    if (f->accel_valid && isfinite(f->accel_mag_g))
-    {
-        if (f->accel_mag_g >= IMPACT_CANDIDATE_G)
-        {
-            high_impact = true;
-        }
-    }
 
 
     /* 2. Sudden acceleration change */
@@ -270,9 +267,9 @@ static bool detect_impact_candidate(
                            f->gyro_mag_dps >= GYRO_CORROBORATION_DPS &&
                            f->tilt_valid && isfinite(f->tilt_change_deg) &&
                            abs_float(f->tilt_change_deg) >= TILT_CHANGE_THRESHOLD_DEG;
-    if (high_impact || high_jerk || freefall || rapid_tilt)
+    if (has_hard_jolt || high_jerk || freefall || rapid_tilt)
     {
-        fsm->candidate_was_high_impact = high_impact;
+        fsm->candidate_was_hard_jolt = has_hard_jolt;
 
         return true;
     }
@@ -346,6 +343,8 @@ static bool verify_fall_event(
     const FallFSM_t *fsm,
     const FallFSM_Input_t *f)
 {
+    if (fsm->candidate_was_hard_jolt || hard_jolt(f)) return true;
+
     bool impact_peak = false;
     bool high_rotation = false;
     bool large_tilt = false;
@@ -354,8 +353,7 @@ static bool verify_fall_event(
 
     /* Corroborating acceleration peak */
 
-    if (!fsm->candidate_was_high_impact &&
-        f->accel_valid && isfinite(f->accel_mag_g))
+    if (f->accel_valid && isfinite(f->accel_mag_g))
     {
         if (f->accel_mag_g >= VERIFY_IMPACT_PEAK_G)
         {
@@ -587,7 +585,8 @@ void FallFSM_Update(
 
         if (features == NULL ||
             !features->motion_valid ||
-            !isfinite(features->motion_rms_g) || features->motion_rms_g < 0.0f)
+            !isfinite(features->motion_rms_g) || features->motion_rms_g < 0.0f ||
+            (features->gyro_valid && !isfinite(features->gyro_mag_dps)))
         {
             /*
                Missing motion evidence cannot be counted
@@ -605,8 +604,12 @@ void FallFSM_Update(
            PERSON IS STATIONARY
            ----------------------------------------------- */
 
-        if (features->motion_rms_g <=
-            STILLNESS_ENTER_RMS_G)
+        const bool accel_outside_rest = features->accel_valid &&
+            (!isfinite(features->accel_mag_g) ||
+             abs_float(features->accel_mag_g - 1.0f) > FALL_REST_ACCEL_TOL_G);
+        const float rotation = features->gyro_valid ? abs_float(features->gyro_mag_dps) : 0.0f;
+        if (!accel_outside_rest && rotation <= FALL_STILL_GYRO_DPS &&
+            features->motion_rms_g <= STILLNESS_ENTER_RMS_G)
         {
             fsm->stillness_observed = true;
 
@@ -628,8 +631,8 @@ void FallFSM_Update(
            PERSON HAS RESUMED MOVEMENT
            ----------------------------------------------- */
 
-        else if (features->motion_rms_g >=
-                 STILLNESS_EXIT_RMS_G)
+        else if (accel_outside_rest || rotation >= FALL_MOVING_GYRO_DPS ||
+                 features->motion_rms_g >= STILLNESS_EXIT_RMS_G)
         {
             fsm->still_timer_active = false;
 
@@ -663,11 +666,10 @@ void FallFSM_Update(
         }
 
 
-        /*
-           In the hysteresis band between the two
-           motion thresholds, retain the previous
-           timer condition.
-        */
+        else
+        {
+            fsm->motion_timer_active = false;
+        }
 
 
         /* -----------------------------------------------

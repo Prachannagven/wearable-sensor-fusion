@@ -29,6 +29,7 @@
 #define FALL_POSE_INTERVAL_MS 250U /* Minimum interval between monitoring pose references. */
 #define IMU_FUSION_ACCEL_TOL_G 0.30f /* Maximum allowed deviation from 1 g for gravity correction. */
 #define FALL_MOTION_ALPHA 0.12f /* Fast mean-square smoothing, about 80 ms at 100 Hz. */
+#define FALL_BASELINE_ALPHA 0.05f /* Track the stationary acceleration vector independently of pose. */
 #define IMU_STALE_MS  60U /* Maximum usable inertial age. */
 #define BARO_STALE_MS 240U /* Maximum usable pressure age. */
 #define GPS_STALE_MS 3000U /* Maximum usable GPS data or sentence age. */
@@ -53,10 +54,10 @@
 
 /* ---------- STILLNESS THRESHOLDS ---------- */
 
-#define STILL_ACCEL_ENTER 0.08f
+#define STILL_ACCEL_ENTER 0.00f
 #define STILL_ACCEL_EXIT 0.12f
 
-#define STILL_CADENCE_ENTER 8.0f
+#define STILL_CADENCE_ENTER 0.0f
 #define STILL_CADENCE_EXIT 15.0f
 
 
@@ -70,8 +71,8 @@
 
 /* ---------- RUNNING THRESHOLDS ---------- */
 
-#define RUN_CADENCE_ENTER 120.0f
-#define RUN_CADENCE_EXIT 105.0f
+#define RUN_CADENCE_ENTER 110.0f
+#define RUN_CADENCE_EXIT 95.0f
 
 #define RUN_IMPACT_ENTER 0.45f
 #define RUN_IMPACT_EXIT 0.35f
@@ -133,6 +134,8 @@
 /* ---------- JERK DETECTION ---------- */
 
 #define JERK_CANDIDATE_G_PER_S 12.0f
+#define HARD_JOLT_JERK_G_PER_S 30.0f
+#define HARD_JOLT_MIN_ACCEL_G 1.2f
 
 
 /* ---------- ROTATION AND TILT ---------- */
@@ -147,17 +150,20 @@
 
 #define STILLNESS_ENTER_RMS_G 0.06f
 #define STILLNESS_EXIT_RMS_G 0.12f
+#define FALL_REST_ACCEL_TOL_G 0.25f
+#define FALL_STILL_GYRO_DPS 12.0f
+#define FALL_MOVING_GYRO_DPS 24.0f
 
 
 /* ---------- TIMING ---------- */
 
 #define IMPACT_VERIFY_WINDOW_MS 1200
 
-#define POST_IMPACT_STILLNESS_MS 2500
+#define POST_IMPACT_STILLNESS_MS 6000U
 
-#define INACTIVITY_TIMEOUT_MS 8000
+#define INACTIVITY_TIMEOUT_MS 12000U
 
-#define MOTION_RESUME_DWELL_MS 500
+#define MOTION_RESUME_DWELL_MS 1200U
 
 
 /* ---------- BMP280 SUPPORT ---------- */

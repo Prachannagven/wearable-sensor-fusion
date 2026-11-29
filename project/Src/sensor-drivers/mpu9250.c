@@ -157,6 +157,19 @@ Sensor_Status_t MPU_SetGyroRange(MPU9250_Handle_t *dev, MPU_GyroRange_t range) {
     return SENSOR_OK;
 }
 
+Sensor_Status_t MPU_CheckRanges(MPU9250_Handle_t *dev) {
+    uint8_t ranges[2];
+    Sensor_Status_t status = MPU9250_ReadRegisters(dev, MPU_REG_GYRO_CONFIG, ranges, sizeof(ranges));
+    if (status != SENSOR_OK) return status;
+
+    const bool gyro_changed = ((ranges[0] >> 3) & 3U) != (unsigned)dev->config.gyro_range;
+    const bool accel_changed = ((ranges[1] >> 3) & 3U) != (unsigned)dev->config.accel_range;
+    if (gyro_changed) status = MPU_SetGyroRange(dev, dev->config.gyro_range);
+    if (status == SENSOR_OK && accel_changed) status = MPU_SetAccelRange(dev, dev->config.accel_range);
+    if (status == SENSOR_OK && (gyro_changed || accel_changed)) return SENSOR_ERR_NOT_READY;
+    return status;
+}
+
 Sensor_Status_t MPU_SetDLPF(MPU9250_Handle_t *dev, MPU_DLPF_t dlpf) {
     if (dev == NULL || (unsigned)dlpf > MPU_DLPF_5HZ) return SENSOR_ERR_PARAM;
     uint8_t v = (uint8_t)dlpf & 0x07U;

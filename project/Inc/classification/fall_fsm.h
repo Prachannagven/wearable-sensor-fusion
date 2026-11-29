@@ -102,7 +102,7 @@ typedef struct
 
     /* Impact verification */
 
-    bool candidate_was_high_impact;
+    bool candidate_was_hard_jolt;
 
 
     /* BMP280 reference */

@@ -17,8 +17,8 @@ All modes were rebuilt with Keil µVision 5.43 and Arm Compiler 6.24. Each linke
 | Mode | Code bytes | Read-only data bytes | Initialized bytes | Zero-initialized bytes | Flash bytes | Main SRAM bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blinky | 1,386 | 442 | 4 | 4,104 | 1,832 | 4,108 |
-| Sensor Test | 19,020 | 628 | 4 | 17,576 | 19,652 | 17,580 |
-| Full System | 29,860 | 1,004 | 8 | 17,576 | 30,872 | 17,584 |
+| Sensor Test | 19,412 | 680 | 4 | 18,048 | 20,096 | 18,052 |
+| Full System | 31,412 | 1,100 | 8 | 18,048 | 32,520 | 18,056 |
 
 Flash is code plus read-only and initialized data. Main SRAM is initialized plus zero-initialized data, including the startup stack. These values come from linker reports. Peak stack and execution time require board measurements.
 
@@ -35,7 +35,7 @@ $cmsis = 'cube-mx/project-pinmapping/Drivers/CMSIS'
 cppcheck --std=c11 --platform=unix32 --enable=warning,performance,portability --suppress=missingIncludeSystem '--suppress=comparePointers:*/cmsis_gcc.h' -DAPP_MODE=3 -D__GNUC__=16 -Iproject/Inc "-I$cmsis/Include" "-I$cmsis/Device/ST/STM32F4xx/Include" project/Src
 ```
 
-The laptop smoke test verified malformed-row rejection, mocked logging of 30 rows, fall alert output and headless PNG generation using Python 3.14, pyserial 3.5 and matplotlib 3.11.2. Dashboard argument parsing was exercised. Live dashboard rendering and physical UART remain hardware checks.
+The laptop smoke test verified malformed-row rejection, mocked CSV logging and fall alert output. Full System has streamed live CSV over the USB-to-UART adapter. The final [demonstration capture](../../outputs/demonstration.csv) renders with the offline plotter. The recorded GPS tests did not contain a valid position fix.
 
 ## Laptop tools
 
@@ -43,14 +43,14 @@ The laptop smoke test verified malformed-row rejection, mocked logging of 30 row
 
 ```sh
 python -m pip install pyserial matplotlib
-python project/tools/serial_logger.py COM5 session.csv --baud 115200
-python project/tools/plot_sensor_data.py session.csv --output session.png
-python project/tools/dashboard.py COM5 --baud 115200 --log live.csv
+python project/tools/serial_logger.py COM8 run.csv --baud 115200
+python project/tools/plot_sensor_data.py outputs/demonstration.csv --output demonstration.png
+python project/tools/dashboard.py COM8 --baud 115200 --log live.csv
 ```
 
-Use a different output filename for each session. The logger and dashboard each need exclusive use of the serial port. The logger validates each CSV row, writes a header, records valid rows and reports new fall alerts. The dashboard shows recent samples and the MCU's current alert. A simulator replay can exercise host software without a head-mounted setup or physical fall.
+Run these commands from the repository root. Replace `COM8` with the port assigned to your adapter and use a different output filename for each session. The logger and dashboard each need exclusive use of the serial port. The logger validates each CSV row, writes a header, records valid rows and reports new fall alerts. The dashboard shows recent samples and the MCU's current alert. A simulator replay can exercise host software without a head-mounted setup or physical fall.
 
-## Hardware checks still required
+## Hardware verification checklist
 
 | Check | Expected observation |
 | --- | --- |

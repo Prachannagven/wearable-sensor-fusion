@@ -19,7 +19,9 @@ Clean main at 2338c5b. The activity/fall and Madgwick branches are ancestors. Un
 | Laptop tools | Missing | Empty scripts or placeholders. |
 | Keil integration | Broken | Empty application source group and inconsistent pack documentation. |
 
-## Final implementation and verification status
+## Implementation and verification at the initial handoff
+
+This table records the initial implementation pass. See [current verification and captures](TESTING.md) for subsequent board observations and build results.
 
 | Module | Final status | Changes and evidence |
 | --- | --- | --- |

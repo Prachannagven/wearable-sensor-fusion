@@ -122,7 +122,7 @@
 
 /* ---------- IMPACT DETECTION ---------- */
 
-#define IMPACT_CANDIDATE_G 2.2f
+#define IMPACT_CANDIDATE_G 2.7f
 #define VERIFY_IMPACT_PEAK_G 1.8f
 
 
@@ -134,7 +134,7 @@
 
 /* ---------- JERK DETECTION ---------- */
 
-#define JERK_CANDIDATE_G_PER_S 12.0f
+#define JERK_CANDIDATE_G_PER_S 18.0f
 #define HARD_JOLT_JERK_G_PER_S 30.0f
 #define HARD_JOLT_MIN_ACCEL_G 1.2f
 

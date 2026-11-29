@@ -7,5 +7,7 @@ Bare-metal STM32F407 Discovery firmware for motion, altitude, pulse and GPS. The
 - [Keil setup and first hardware test](project/docs/KEIL_SETUP.md)
 - [Audit and implementation status](project/docs/IMPLEMENTATION_STATUS.md)
 - [Verification and laptop tools](project/docs/TESTING.md)
+- [Final demonstration capture](outputs/demonstration.csv)
+- [Original project plan](plan/plan.tex)
 
 The active target is `project/final_project.uvprojx`. The CubeMX pin-mapping project, standalone bring-up project, archived drivers and original plan are references to prior work. The wearable target uses CMSIS and custom register-level drivers.

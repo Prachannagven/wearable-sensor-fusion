@@ -12,7 +12,7 @@ static const FallFSM_Input_t rotation = {.gyro_mag_dps = 200.0f, .gyro_valid = t
 static const FallFSM_Input_t still = {
     .motion_rms_g = 0.01f, .motion_valid = true, .accel_mag_g = 1.1f, .accel_valid = true
 };
-static const FallFSM_Input_t weak_jolt = {.jerk_g_per_s = -12.1f, .jerk_valid = true};
+static const FallFSM_Input_t weak_jolt = {.jerk_g_per_s = -JERK_CANDIDATE_G_PER_S, .jerk_valid = true};
 
 static void test_verification_deadline(void)
 {

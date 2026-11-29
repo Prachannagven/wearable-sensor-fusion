@@ -18,7 +18,7 @@
 #define APP_CLASS_PERIOD_MS  200U
 #define APP_DISPLAY_PERIOD_MS 400U
 #define APP_TELEMETRY_PERIOD_MS 200U
-#define APP_ALTITUDE_WINDOW_MS 2000U
+#define APP_ALTITUDE_WINDOW_MS 4000U
 
 /* Set only after a labeled trial confirms polarity on the fixed wearer mount:
  * +1 or -1 for the sign of forward phase acceleration on the MPU X axis. */

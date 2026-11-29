@@ -3,7 +3,7 @@
 #include "app_types.h"
 #include "signal-processing/filters.h"
 
-#define ALTITUDE_HISTORY_SIZE 96U
+#define ALTITUDE_HISTORY_SIZE 128U
 typedef struct {
     Ema pressure;
     float reference_pa, height_m, delta_m, rate_m_s, height_per_step_m;

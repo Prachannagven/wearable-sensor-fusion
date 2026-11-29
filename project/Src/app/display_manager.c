@@ -15,8 +15,13 @@ Sensor_Status_t DisplayManager_Render(OLED_Handle_t *oled, const SystemState_t *
     if (OLED_IsBusy(oled)) return SENSOR_BUSY;
     OLED_Clear(oled);
     OLED_DrawText(oled, 4U, 3U, "BPM", 2U);
-    if (s->heart_rate.valid) OLED_DrawNumber(oled, 38U, 3U, s->heart_rate.bpm, 2U);
-    else OLED_DrawText(oled, 38U, 3U, "--", 2U);
+    if (s->last_bpm != 0U) {
+        OLED_DrawNumber(oled, 38U, 3U, s->last_bpm, 2U);
+        if (s->heart_rate.valid)
+            OLED_FillRect(oled, s->last_bpm < 100U ? 54U : 62U, 7U, 3U, 3U, OLED_COLOR_WHITE);
+    } else {
+        OLED_DrawText(oled, 38U, 3U, "--", 2U);
+    }
     OLED_DrawText(oled, 4U, 18U, "STEPS", 2U);
     OLED_DrawNumber(oled, 48U, 18U, s->motion.step_count, 2U);
     OLED_DrawText(oled, 4U, 33U, activity_label(s->classification.activity), 2U);

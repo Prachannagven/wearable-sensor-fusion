@@ -16,7 +16,7 @@
 #define STEP_MAX_INTERVAL_MS   1700U /* Cadence expiry and maximum valid step interval. */
 #define STILL_GYRO_MAX_DPS       8.0f /* Maximum window RMS for stillness. */
 #define STILL_VARIANCE_MAX_G2    0.007f /* Maximum window variance for stillness. */
-#define STAIR_HEIGHT_MIN_M       0.07f /* Minimum height change per step. */
+#define STAIR_HEIGHT_MIN_M       0.035f /* Minimum height change per detected step. */
 #define STAIR_HEIGHT_MAX_M       0.32f /* Maximum height change per step. */
 #define STAIR_MIN_STEPS          2U   /* Minimum steps in the altitude window. */
 #define PPG_AC_MIN_COUNTS       30.0f /* Minimum mean absolute AC. */
@@ -80,10 +80,10 @@
 /* ---------- ALTITUDE THRESHOLDS ---------- */
 
 #define LEVEL_ALTITUDE_MAX 0.05f
-#define LEVEL_ALTITUDE_EXIT 0.08f
+#define LEVEL_ALTITUDE_EXIT 0.055f
 
-#define STAIR_ALTITUDE_ENTER 0.12f
-#define STAIR_ALTITUDE_EXIT 0.07f
+#define STAIR_ALTITUDE_ENTER 0.06f /* Absolute vertical speed in m/s to enter. */
+#define STAIR_ALTITUDE_EXIT 0.04f  /* Absolute vertical speed in m/s to remain. */
 
 
 /* ---------- DIRECTION THRESHOLDS ---------- */

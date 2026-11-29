@@ -148,116 +148,34 @@ static Activity_State_t classify_activity(
     }
 
 
-    /* ------------------------------------------------
-       STEP 2: RUNNING DETECTION
-
-       Running requires BOTH:
-       - Higher step cadence
-       - Higher impact magnitude
-
-       Existing running state uses lower exit thresholds.
-       ------------------------------------------------ */
-
-    run_cadence_limit =
-        was_running ? RUN_CADENCE_EXIT : RUN_CADENCE_ENTER;
-
-    run_impact_limit =
-        was_running ? RUN_IMPACT_EXIT : RUN_IMPACT_ENTER;
-
-    if (cadence >= run_cadence_limit)
-    {
-        if (f->impact_valid && isfinite(f->impact_peak_g) &&
-            f->impact_peak_g >= run_impact_limit)
-        {
-            return ACT_RUNNING;
-        }
-
-        /* High cadence without impact confirmation
-           should not automatically become walking. */
-
-        if (cadence >= RUN_CADENCE_ENTER)
-            return ACT_UNKNOWN;
-    }
-
-
-    /* ------------------------------------------------
-       STEP 3: GAIT DETECTION
-       ------------------------------------------------ */
-
-    walk_cadence_limit =
-        was_walking ? WALK_CADENCE_EXIT : WALK_CADENCE_ENTER;
-
-    if (cadence < walk_cadence_limit ||
-        accel < GAIT_ACCEL_MIN)
-    {
+    walk_cadence_limit = was_walking ? WALK_CADENCE_EXIT : WALK_CADENCE_ENTER;
+    if (cadence < walk_cadence_limit || accel < GAIT_ACCEL_MIN)
         return ACT_UNKNOWN;
-    }
 
-
-    /* ------------------------------------------------
-       STEP 4: STAIR / LEVEL WALKING CLASSIFICATION
-
-       Altitude distinguishes stairs from walking when available.
-       ------------------------------------------------ */
-
-    if (!f->altitude_valid || !isfinite(altitude) || f->stair_evidence_failed)
-        return ACT_WALKING;
-
-
-    /* Hysteresis for existing upstairs state */
-
-    if (fsm->current_state == ACT_WALKING_UPSTAIRS)
+    const bool stair_evidence = f->altitude_valid && isfinite(altitude) &&
+                                !f->stair_evidence_failed;
+    if (stair_evidence)
     {
-        if (altitude >= STAIR_ALTITUDE_EXIT)
-            return ACT_WALKING_UPSTAIRS;
+        const float upstairs_limit = fsm->current_state == ACT_WALKING_UPSTAIRS
+            ? STAIR_ALTITUDE_EXIT : STAIR_ALTITUDE_ENTER;
+        const float downstairs_limit = fsm->current_state == ACT_WALKING_DOWNSTAIRS
+            ? STAIR_ALTITUDE_EXIT : STAIR_ALTITUDE_ENTER;
+        if (altitude >= upstairs_limit) return ACT_WALKING_UPSTAIRS;
+        if (altitude <= -downstairs_limit) return ACT_WALKING_DOWNSTAIRS;
     }
 
+    run_cadence_limit = was_running ? RUN_CADENCE_EXIT : RUN_CADENCE_ENTER;
+    run_impact_limit = was_running ? RUN_IMPACT_EXIT : RUN_IMPACT_ENTER;
+    if (cadence >= run_cadence_limit && f->impact_valid &&
+        isfinite(f->impact_peak_g) && f->impact_peak_g >= run_impact_limit)
+        return ACT_RUNNING;
+    if (cadence >= RUN_CADENCE_ENTER)
+        return ACT_UNKNOWN;
 
-    /* Hysteresis for existing downstairs state */
-
-    if (fsm->current_state == ACT_WALKING_DOWNSTAIRS)
-    {
-        if (altitude <= -STAIR_ALTITUDE_EXIT)
-            return ACT_WALKING_DOWNSTAIRS;
-    }
-
-
-    /* Hysteresis for existing level walking state */
-
-    if (fsm->current_state == ACT_WALKING)
-    {
-        if (abs_float(altitude) <= LEVEL_ALTITUDE_EXIT)
-            return ACT_WALKING;
-    }
-
-
-    /* New upward movement */
-
-    if (altitude >= STAIR_ALTITUDE_ENTER)
-    {
-        return ACT_WALKING_UPSTAIRS;
-    }
-
-
-    /* New downward movement */
-
-    if (altitude <= -STAIR_ALTITUDE_ENTER)
-    {
-        return ACT_WALKING_DOWNSTAIRS;
-    }
-
-
-    /* New level walking */
-
-    if (abs_float(altitude) <= LEVEL_ALTITUDE_MAX)
-    {
-        return ACT_WALKING;
-    }
-
-
-    /* Altitude trend is ambiguous */
-
-    return ACT_UNKNOWN;
+    const float level_limit = fsm->current_state == ACT_WALKING
+        ? LEVEL_ALTITUDE_EXIT : LEVEL_ALTITUDE_MAX;
+    return !stair_evidence || abs_float(altitude) <= level_limit
+        ? ACT_WALKING : ACT_UNKNOWN;
 }
 
 

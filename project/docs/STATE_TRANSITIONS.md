@@ -6,8 +6,8 @@ The thresholds in `Inc/thresholds.h` are initial settings requiring labeled tria
 
 - **Still** requires sustained low dynamic RMS, variance and gyro RMS with no recent steps. RMS and cadence limits relax while already still.
 - **Walking** requires cadence based on at least two steps and sufficient dynamic RMS. Missing pressure evidence permits level walking.
-- **Running** requires cadence ≥120 steps/min and dynamic peak ≥0.45 g. Hold using the lower 105 steps/min and 0.35 g thresholds. Walking resumes when its gait evidence is sufficient.
-- **Stairs** requires compatible walking gait, at least two steps in the altitude window, height change per step of 0.07–0.32 m and ascending or descending altitude rate of at least 0.12 m/s in magnitude. Existing stair states use the 0.07 m/s threshold. Level stepping favors walking.
+- **Running** requires cadence of at least 190 steps/min and a dynamic peak of at least 0.45 g. The current running state holds down to 175 steps/min and 0.35 g. Recheck these provisional cadence limits with labeled running captures.
+- **Stairs** takes priority over walking and running once confirmed. The rules require gait evidence, at least two steps over four seconds, height change per step between 0.035 and 0.32 m, and vertical speed of at least 0.06 m/s in either direction. The current stair state holds down to 0.04 m/s in the same direction.
 - A candidate must repeat across windows and persist for 1000 ms, or 800 ms for contradictory evidence leading to unknown. Expired inertial or step evidence starts a 1000 ms invalid-data timer and immediately clears direction and confidence.
 - Direction uses signed forward-axis acceleration near accepted step peaks. `APP_DIRECTION_POLARITY` defaults to zero pending a labeled mounting trial. A valid score uses at least three recent steps, acceleration magnitude, phase-sign consistency, hysteresis and 500 ms dwell.
 

@@ -66,7 +66,12 @@ def main():
     parser.add_argument("csv", type=Path)
     parser.add_argument("--output", type=Path, help="Save the plot instead of opening it")
     args = parser.parse_args()
-    rows = load_rows(args.csv)
+    try:
+        if args.csv.stat().st_size == 0:
+            parser.error(f"{args.csv} is empty. Record telemetry before plotting.")
+        rows = load_rows(args.csv)
+    except (OSError, UnicodeError) as error:
+        parser.error(str(error))
     if not rows:
         parser.error("no valid telemetry rows")
     figure = plt.figure(figsize=(13, 10), layout="constrained")

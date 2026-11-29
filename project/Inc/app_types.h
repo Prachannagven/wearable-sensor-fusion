@@ -175,6 +175,7 @@ typedef struct {
     uint32_t uart_rx_errors, telemetry_drops; /**< UART receive faults and unsent rows since boot. */
     MotionFeatures_t motion;    /**< Latest features, with their own timestamps and validity. */
     HeartRate_t heart_rate;     /**< Latest heart rate and its window timestamp. */
+    uint16_t last_bpm;          /**< Last valid BPM since boot, or zero before the first estimate. */
     GPS_Data_t gps;             /**< Latest position and speed with their respective times. */
     Classification_t classification; /**< Current activity, direction and emergency states. */
     Sensor_Status_t imu_status; /**< Latest IMU acquisition status at snapshot publication. */

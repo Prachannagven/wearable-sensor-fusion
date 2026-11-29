@@ -190,7 +190,7 @@ void SensorManager_SetHealth(const SensorManager_t *s, SystemState_t *snapshot) 
     const bool gps_data = snapshot->gps_status == SENSOR_OK;
     SensorHealth_t *health = snapshot->sensor_health;
     health[SENSOR_SLOT_IMU] = sensor_health(s->imu_ready && (imu_data || uptime <= IMU_STALE_MS),
-                                          snapshot->imu_status, imu_data);
+                                          snapshot->imu_status, imu_data && snapshot->orientation.valid);
     health[SENSOR_SLOT_MAG] = sensor_health(s->mag.initialized && health[SENSOR_SLOT_IMU] != SENSOR_HEALTH_FAULT,
         s->mag_status, s->mag_sample_seen && now - s->mpu.data.mag_timestamp_ms <= MAG_STREAM_STALE_MS);
     health[SENSOR_SLOT_BARO] = sensor_health(s->baro_ready &&

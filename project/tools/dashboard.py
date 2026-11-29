@@ -10,7 +10,7 @@ from serial_logger import FIELDS, SENSOR_FIELDS, parse_row
 
 UNKNOWN, WAITING, READY, FAULT = range(4)
 SENSOR_LABELS = ("IMU", "Magnetometer", "Barometer", "Pulse sensor", "GPS", "OLED")
-WAIT_LABELS = ("Waiting for samples", "Waiting for field", "Waiting for pressure",
+WAIT_LABELS = ("Waiting for valid motion", "Waiting for field", "Waiting for pressure",
                "No pulse yet", "Waiting for fix", "Waiting for refresh")
 STATUS_COLORS = ("#9ca3af", "#d4a000", "#16844f", "#bf352f")
 TELEMETRY_TIMEOUT_S = 2.0

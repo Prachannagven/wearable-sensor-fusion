@@ -38,6 +38,7 @@ static StateManager_t state;
 static AlertIO_Handle_t alert;
 static UART_Port_t console;
 static bool console_ready;
+volatile uint32_t g_reset_flags; /* RCC reset flags captured at boot for Keil Watch. */
 
 void SysTick_Handler(void) {
     SysTick_1ms_Handler();
@@ -120,6 +121,8 @@ static void update_alarm(void) {
 #endif
 
 int main(void) {
+    g_reset_flags = RCC->CSR & (0x7FU << RCC_CSR_BORRSTF_Pos);
+    RCC->CSR |= RCC_CSR_RMVF;
     g_clock_status = SystemClock_168MHz_Init();
     board_io_init();
     SysTick_1ms_Init();

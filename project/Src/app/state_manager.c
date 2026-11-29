@@ -95,6 +95,7 @@ void StateManager_Barometer(StateManager_t *s, const BMP280_Data_t *bmp) {
 void StateManager_Ppg(StateManager_t *s, const PPG_Data_t *ppg, bool contact) {
     HeartRate_Update(&s->heart, ppg, contact);
     s->state.heart_rate = s->heart.result;
+    if (s->heart.result.valid) s->state.last_bpm = s->heart.result.bpm;
 }
 
 void StateManager_Features(StateManager_t *s, uint32_t now) {

@@ -1,5 +1,28 @@
 #include "app/state_manager.h"
 #include <assert.h>
+#include <math.h>
+
+static void test_last_bpm(void) {
+    StateManager_t s;
+    StateManager_Init(&s);
+    assert(StateManager_Snapshot(&s, 0U).last_bpm == 0U);
+
+    PPG_Data_t p = {.valid = true};
+    for (unsigned i = 0; i < 1800U; ++i) {
+        p.ir = (uint32_t)(40000.0f + 500.0f * sinf(6.2831853f * 1.2f * i / 100.0f));
+        p.timestamp_ms = 10U * i;
+        StateManager_Ppg(&s, &p, true);
+    }
+    const SystemState_t live = StateManager_Snapshot(&s, p.timestamp_ms);
+    assert(live.heart_rate.valid && live.last_bpm == live.heart_rate.bpm);
+    assert(live.last_bpm >= 71U && live.last_bpm <= 73U);
+
+    const SystemState_t stale = StateManager_Snapshot(&s, p.timestamp_ms + 2000U);
+    assert(!stale.heart_rate.valid && stale.last_bpm == live.last_bpm);
+    StateManager_Ppg(&s, &p, false);
+    const SystemState_t disconnected = StateManager_Snapshot(&s, p.timestamp_ms);
+    assert(!disconnected.heart_rate.valid && disconnected.last_bpm == live.last_bpm);
+}
 
 static void test_fast_fall(void) {
     StateManager_t s;
@@ -32,6 +55,7 @@ static void test_fast_fall(void) {
 
 int main(void) {
     test_fast_fall();
+    test_last_bpm();
     StateManager_t s;
     StateManager_Init(&s);
     const uint32_t stamp = UINT32_MAX - 2U;

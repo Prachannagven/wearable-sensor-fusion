@@ -27,9 +27,11 @@ The shared API comprises measurement, feature, classification and published-stat
 
 Use `main` for integration. Keep changes within the relevant ownership paths. P4 maintains `app_types.h` with agreement from all four contributors. Require review from affected owners before changing shared headers or public APIs, cross-module pin assignments in `board_config.h`, or timing and sampling assumptions in `app_config.h`. Include affected producers, consumers, tests and serialization in the same change.
 
-## Backlog
+## Remaining qualification
 
-- **P1** Validate SPI and auxiliary I2C on the physical board. Decide whether MPU SPI DMA is needed, wire and test the optional data-ready signal, qualify self-test, and add timer and sensor tests as needed.
-- **P2** Implement and test the pending calibration, filtering, orientation, step, altitude, feature and heart-rate modules. Validate the extracted magnetic hard-iron calibration on real captures. Magnetic fusion is optional.
-- **P3** Implement and validate the activity FSM, direction estimation, four-state fall FSM and thresholds.
-- **P4** Implement the scheduler, sensor, state and display managers, logging and dashboard tools, and integrate the fast fall path. Qualify the Arm Compiler 6 target and measure resource usage.
+- **P1** Verify IDs, electrical levels, SPI and auxiliary I2C, PPG FIFO, USART and shared-bus timing on the assembled hardware.
+- **P2** Measure accuracy against labeled recordings and establish magnetic and inertial calibration on the wearable mount.
+- **P3** Tune state thresholds, direction polarity and emergency behavior using labeled trials.
+- **P4** Verify end-to-end timing, UART delivery, alert acknowledgment, OLED refresh and hardware fault recovery.
+
+The implemented interfaces and CSV schema live in [Integration contracts](INTEGRATION.md).

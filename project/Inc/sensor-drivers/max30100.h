@@ -6,6 +6,8 @@ extern "C" {
 #endif
 
 #include "app_types.h"
+
+/* Read up to four queued samples, oldest first. The acquisition owner sets their timestamps. */
 #include "periph-drivers/i2c.h"
 
 #define MAX3010X_I2C_ADDR       (0x57U << 1)
@@ -83,6 +85,7 @@ typedef struct {
     uint8_t           init_step;   /* last MAX_Init step reached: 0=ID 1=reset 2=FIFO 3=ADC 4=rate 5=pw 6=LED 7=clrFIFO 8=mode 9=OK */
     volatile bool     dma_busy;
     volatile bool     data_ready;
+    uint32_t fifo_overflows; /* Observed FIFO loss events. */
 } MAX3010X_Handle_t;
 
 Sensor_Status_t MAX_Init(MAX3010X_Handle_t *dev, I2C_Bus_t *bus, const MAX3010X_Config_t *cfg);
@@ -110,6 +113,8 @@ bool            MAX_PopSample(MAX3010X_Handle_t *dev, MAX3010X_Sample_t *out_sam
 
 Sensor_Status_t MAX_ReadInterruptStatus(MAX3010X_Handle_t *dev, uint16_t *status_flags);
 Sensor_Status_t MAX_ReadDieTemp(MAX3010X_Handle_t *dev, float *temp_c);
+Sensor_Status_t MAX_ReadFIFOBatch(MAX3010X_Handle_t *dev, PPG_Data_t *samples,
+                                 uint8_t capacity, uint8_t *count);
 bool            MAX_CheckFingerContact(MAX3010X_Handle_t *dev, uint32_t ir_sample);
 float           MAX_GetSignalQuality(const MAX3010X_Handle_t *dev);
 

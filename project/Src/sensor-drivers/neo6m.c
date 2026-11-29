@@ -1,6 +1,6 @@
 #include "sensor-drivers/neo6m.h"
 #include <math.h>
-#include <stdlib.h>
+
 #include <string.h>
 
 #define EARTH_RADIUS_M  6371000.0
@@ -14,14 +14,65 @@ static Sensor_Status_t drv_to_sensor_status(Drv_Status_t st) {
     return SENSOR_ERR_BUS;
 }
 
-static double nmea_to_decimal_deg(const char *field, char hemi) {
-    if (field == NULL || field[0] == '\0') return 0.0;
-    double raw = strtod(field, NULL);
-    int deg = (int)(raw / 100.0);
-    double min = raw - ((double)deg * 100.0);
-    double dec = (double)deg + (min / 60.0);
-    if (hemi == 'S' || hemi == 'W') dec = -dec;
-    return dec;
+static bool decimal_digit(char ch) { return ch >= '0' && ch <= '9'; }
+
+/* NMEA decimal fields use ASCII digits and an optional decimal fraction. */
+static double nmea_number(const char *field) {
+    const bool negative = *field == '-';
+    if (negative || *field == '+') ++field;
+    if (!decimal_digit(*field)) return NAN;
+    uint32_t whole = 0U;
+    while (decimal_digit(*field)) {
+        if (whole > 100000000U) return NAN;
+        whole = whole * 10U + (uint32_t)(*field++ - '0');
+    }
+    uint32_t fraction = 0U, divisor = 1U;
+    if (*field == '.') {
+        ++field;
+        while (decimal_digit(*field)) {
+            if (divisor < 1000000000U) {
+                fraction = fraction * 10U + (uint32_t)(*field - '0');
+                divisor *= 10U;
+            }
+            ++field;
+        }
+    }
+    if (*field != '\0') return NAN;
+    const double value = whole + (double)fraction/divisor;
+    return negative ? -value : value;
+}
+
+static uint8_t nmea_byte(const char *field) {
+    unsigned value = 0U;
+    while (decimal_digit(*field)) {
+        value = 10U * value + (unsigned)(*field++ - '0');
+        if (value > UINT8_MAX) return 0U;
+    }
+    return *field == '\0' ? (uint8_t)value : 0U;
+}
+
+static bool fixed_digits(const char *field, unsigned length) {
+    for (unsigned i = 0U; i < length; ++i)
+        if (!decimal_digit(field[i])) return false;
+    return true;
+}
+
+static uint8_t hex_digit(char ch) {
+    if (decimal_digit(ch)) return (uint8_t)(ch - '0');
+    ch = (char)(ch | 0x20);
+    return ch >= 'a' && ch <= 'f' ? (uint8_t)(ch - 'a' + 10) : UINT8_MAX;
+}
+
+static double nmea_to_decimal_deg(const char *field, char hemi, bool latitude) {
+    if (latitude ? (hemi != 'N' && hemi != 'S') : (hemi != 'E' && hemi != 'W')) return NAN;
+    const double raw = nmea_number(field);
+    const int max_deg = latitude ? 90 : 180;
+    if (!isfinite(raw) || raw < 0.0 || raw > 100.0 * max_deg) return NAN;
+    const int deg = (int)(raw / 100.0);
+    const double minutes = raw - 100.0*deg;
+    if (minutes >= 60.0) return NAN;
+    const double result = deg + minutes/60.0;
+    return hemi == 'S' || hemi == 'W' ? -result : result;
 }
 
 static bool get_csv_field(const char *line, uint8_t field_idx, char *out, size_t out_len) {
@@ -40,14 +91,20 @@ static bool get_csv_field(const char *line, uint8_t field_idx, char *out, size_t
         out[i++] = *p++;
     }
     out[i] = '\0';
-    return true;
+    if (*p == '\0' || *p == ',' || *p == '*') return true;
+    out[0] = '\0';
+    return false;
 }
 
 Sensor_Status_t GPS_Init(GPS_Handle_t *gps, UART_Port_t *uart, DMA_Stream_TypeDef *dma_rx_stream, uint32_t dma_channel) {
-    if (gps == NULL || uart == NULL || dma_rx_stream == NULL) return SENSOR_ERR_PARAM;
+    if (gps == NULL || uart == NULL) return SENSOR_ERR_PARAM;
     memset(gps, 0, sizeof(GPS_Handle_t));
     gps->uart          = uart;
     gps->dma_rx_stream = dma_rx_stream;
+    if (dma_rx_stream == NULL) {
+        UART_EnableRxIRQ(uart);
+        return SENSOR_OK;
+    }
     return drv_to_sensor_status(UART_StartCircularDMA_RX(uart, dma_rx_stream, dma_channel,
                                                          gps->dma_rx_buf, GPS_DMA_RX_BUF_SIZE));
 }
@@ -68,14 +125,14 @@ bool GPS_ValidateChecksum(const char *sentence) {
     const char *p = sentence + 1;
     while (*p != '\0' && *p != '*') calc ^= (uint8_t)(*p++);
     if (*p != '*' || p[1] == '\0' || p[2] == '\0') return false;
-    char hex[3] = {p[1], p[2], '\0'};
-    return (calc == (uint8_t)strtoul(hex, NULL, 16));
+    const uint8_t high = hex_digit(p[1]), low = hex_digit(p[2]);
+    return high < 16U && low < 16U && calc == (uint8_t)(16U*high + low);
 }
 
 bool GPS_ParseGGA(GPS_Handle_t *gps, const char *sentence, uint32_t now_ms) {
     if (gps == NULL || sentence == NULL) return false;
     char f[20], lat_s[16], ns[4], lon_s[16], ew[4];
-    if (get_csv_field(sentence, 1, f, sizeof(f)) && strlen(f) >= 6U) {
+    if (get_csv_field(sentence, 1, f, sizeof(f)) && fixed_digits(f, 6U)) {
         gps->fix.utc.hours   = (uint8_t)((f[0] - '0') * 10 + (f[1] - '0'));
         gps->fix.utc.minutes = (uint8_t)((f[2] - '0') * 10 + (f[3] - '0'));
         gps->fix.utc.seconds = (uint8_t)((f[4] - '0') * 10 + (f[5] - '0'));
@@ -84,18 +141,18 @@ bool GPS_ParseGGA(GPS_Handle_t *gps, const char *sentence, uint32_t now_ms) {
     get_csv_field(sentence, 3, ns,    sizeof(ns));
     get_csv_field(sentence, 4, lon_s, sizeof(lon_s));
     get_csv_field(sentence, 5, ew,    sizeof(ew));
-    if (get_csv_field(sentence, 6, f, sizeof(f))) gps->fix.fix_quality = (uint8_t)atoi(f);
-    if (get_csv_field(sentence, 7, f, sizeof(f))) gps->fix.num_satellites = (uint8_t)atoi(f);
-    if (get_csv_field(sentence, 8, f, sizeof(f)) && f[0] != '\0') gps->fix.hdop = (float)strtod(f, NULL);
-    if (get_csv_field(sentence, 9, f, sizeof(f)) && f[0] != '\0') gps->fix.altitude_m = (float)strtod(f, NULL);
+    if (get_csv_field(sentence, 6, f, sizeof(f))) gps->fix.fix_quality = nmea_byte(f);
+    if (get_csv_field(sentence, 7, f, sizeof(f))) gps->fix.num_satellites = nmea_byte(f);
+    if (get_csv_field(sentence, 8, f, sizeof(f)) && f[0] != '\0') gps->fix.hdop = (float)nmea_number(f);
+    if (get_csv_field(sentence, 9, f, sizeof(f)) && f[0] != '\0') gps->fix.altitude_m = (float)nmea_number(f);
 
     if (gps->fix.fix_quality > 0U && lat_s[0] != '\0' && lon_s[0] != '\0') {
-        gps->fix.latitude      = nmea_to_decimal_deg(lat_s, ns[0]);
-        gps->fix.longitude     = nmea_to_decimal_deg(lon_s, ew[0]);
-        gps->fix.is_valid      = true;
-        gps->position_valid    = true;
+        gps->fix.latitude      = nmea_to_decimal_deg(lat_s, ns[0], true);
+        gps->fix.longitude     = nmea_to_decimal_deg(lon_s, ew[0], false);
+        gps->position_valid    = isfinite(gps->fix.latitude) && isfinite(gps->fix.longitude);
+        gps->fix.is_valid      = gps->position_valid;
         gps->fix.last_fix_tick = now_ms;
-        return true;
+        return gps->position_valid;
     }
     gps->fix.is_valid = false;
     gps->position_valid = false;
@@ -119,57 +176,71 @@ bool GPS_ParseRMC(GPS_Handle_t *gps, const char *sentence, uint32_t now_ms) {
     get_csv_field(sentence, 6, ew,    sizeof(ew));
     gps->position_valid = (lat_s[0] != '\0' && lon_s[0] != '\0');
     if (gps->position_valid) {
-        gps->fix.latitude  = nmea_to_decimal_deg(lat_s, ns[0]);
-        gps->fix.longitude = nmea_to_decimal_deg(lon_s, ew[0]);
+        gps->fix.latitude  = nmea_to_decimal_deg(lat_s, ns[0], true);
+        gps->fix.longitude = nmea_to_decimal_deg(lon_s, ew[0], false);
     }
+    gps->position_valid = gps->position_valid && isfinite(gps->fix.latitude) && isfinite(gps->fix.longitude);
     gps->speed_valid = false;
     if (get_csv_field(sentence, 7, f, sizeof(f)) && f[0] != '\0') {
-        char *end;
-        float speed_knots = strtof(f, &end);
-        if (end != f && *end == '\0' && isfinite(speed_knots) && speed_knots >= 0.0f) {
+        const float speed_knots = (float)nmea_number(f);
+        if (gps->position_valid && isfinite(speed_knots) && speed_knots >= 0.0f) {
             gps->fix.speed_kmh = speed_knots * 1.852f;
             gps->speed_timestamp_ms = now_ms;
             gps->speed_valid = isfinite(gps->fix.speed_kmh);
         }
     }
-    if (get_csv_field(sentence, 8, f, sizeof(f)) && f[0] != '\0') gps->fix.course_deg = (float)strtod(f, NULL);
-    if (get_csv_field(sentence, 9, f, sizeof(f)) && strlen(f) == 6U) {
+    if (get_csv_field(sentence, 8, f, sizeof(f)) && f[0] != '\0') gps->fix.course_deg = (float)nmea_number(f);
+    if (get_csv_field(sentence, 9, f, sizeof(f)) && strlen(f) == 6U && fixed_digits(f, 6U)) {
         gps->fix.utc.day   = (uint8_t)((f[0] - '0') * 10 + (f[1] - '0'));
         gps->fix.utc.month = (uint8_t)((f[2] - '0') * 10 + (f[3] - '0'));
         gps->fix.utc.year  = (uint16_t)(2000U + (uint16_t)((f[4] - '0') * 10 + (f[5] - '0')));
     }
-    gps->fix.is_valid      = true;
+    gps->fix.is_valid      = gps->position_valid;
     gps->fix.last_fix_tick = now_ms;
-    return true;
+    return gps->position_valid;
+}
+
+static void gps_consume(GPS_Handle_t *gps, char c, uint32_t now_ms) {
+    if (c == '$') {
+        gps->nmea_idx = 0U;
+        gps->nmea_line[gps->nmea_idx++] = c;
+    } else if (c == '\n' || c == '\r') {
+        if (gps->nmea_idx > 6U) {
+            gps->nmea_line[gps->nmea_idx] = '\0';
+            if (GPS_ValidateChecksum(gps->nmea_line)) {
+                gps->sentences_parsed++;
+                gps->last_sentence_ms = now_ms;
+                if (strncmp(gps->nmea_line + 3, "GGA", 3) == 0) (void)GPS_ParseGGA(gps, gps->nmea_line, now_ms);
+                else if (strncmp(gps->nmea_line + 3, "RMC", 3) == 0) (void)GPS_ParseRMC(gps, gps->nmea_line, now_ms);
+            } else {
+                gps->checksum_errors++;
+            }
+        }
+        gps->nmea_idx = 0U;
+    } else if (gps->nmea_idx > 0U && gps->nmea_idx < (GPS_NMEA_MAX_LEN - 1U)) {
+        gps->nmea_line[gps->nmea_idx++] = c;
+    }
 }
 
 void GPS_ProcessBuffer(GPS_Handle_t *gps, uint32_t now_ms) {
-    if (gps == NULL || gps->uart == NULL || gps->dma_rx_stream == NULL) return;
-    uint16_t write_pos = UART_GetCircularDMA_WritePos(gps->uart, gps->dma_rx_stream);
-    gps->uart->idle_flag = false;
-
-    while (gps->dma_read_pos != write_pos) {
-        char c = (char)gps->dma_rx_buf[gps->dma_read_pos];
-        gps->dma_read_pos = (uint16_t)((gps->dma_read_pos + 1U) % GPS_DMA_RX_BUF_SIZE);
-
-        if (c == '$') {
+    if (gps == NULL || gps->uart == NULL) return;
+    if (gps->dma_rx_stream == NULL) {
+        const uint32_t lost = gps->uart->rx_dropped + gps->uart->rx_errors;
+        if (lost != gps->rx_loss_seen) {
+            gps->rx_loss_seen = lost;
             gps->nmea_idx = 0U;
-            gps->nmea_line[gps->nmea_idx++] = c;
-        } else if (c == '\n' || c == '\r') {
-            if (gps->nmea_idx > 6U) {
-                gps->nmea_line[gps->nmea_idx] = '\0';
-                if (GPS_ValidateChecksum(gps->nmea_line)) {
-                    gps->sentences_parsed++;
-                    if (strncmp(gps->nmea_line + 3, "GGA", 3) == 0) (void)GPS_ParseGGA(gps, gps->nmea_line, now_ms);
-                    else if (strncmp(gps->nmea_line + 3, "RMC", 3) == 0) (void)GPS_ParseRMC(gps, gps->nmea_line, now_ms);
-                } else {
-                    gps->checksum_errors++;
-                }
-            }
-            gps->nmea_idx = 0U;
-        } else if (gps->nmea_idx > 0U && gps->nmea_idx < (GPS_NMEA_MAX_LEN - 1U)) {
-            gps->nmea_line[gps->nmea_idx++] = c;
         }
+        uint8_t byte;
+        for (unsigned i = 0; i < 64U && UART_ReadByte(gps->uart, &byte); ++i)
+            gps_consume(gps, (char)byte, now_ms);
+        return;
+    }
+    const uint16_t write_pos = UART_GetCircularDMA_WritePos(gps->uart, gps->dma_rx_stream);
+    gps->uart->idle_flag = false;
+    while (gps->dma_read_pos != write_pos) {
+        const char c = (char)gps->dma_rx_buf[gps->dma_read_pos];
+        gps->dma_read_pos = (gps->dma_read_pos + 1U) % GPS_DMA_RX_BUF_SIZE;
+        gps_consume(gps, c, now_ms);
     }
 }
 

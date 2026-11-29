@@ -1,13 +1,67 @@
-# Verification and test ownership
+# Verification and hardware bring-up
 
-| Path | Owner | Status and intended checks |
-| --- | --- | --- |
-| `tests/periph-drivers/` | P1 | Test GPIO alternate functions, clock and timer behavior, bus timeouts, SPI CS timing and UART DMA. |
-| `tests/sensor-drivers/` | P1 | Verify sensor IDs, reference inputs and invalid data on the physical board. |
-| `tests/signal-processing/` | P2 | The host calibration test exercises hard-iron offsets and invalid samples. The filter test exercises IMU calibration, timestamp rollover and gaps, impact response, PPG waveform cleanup and BPM validity. Step and altitude checks remain pending. Cover validity, sampling gaps, timing and reference values. |
-| `tests/classification/` | P3 | Existing FSM test placeholders await implementations. Exercise hysteresis, timing, unknown direction, false triggers and alert acknowledgment. |
-| `tests/integration/` | P4 | Hardware diagnostic entry point, plus a host check for the shared types. Extend with recordings and real sensor-fault tests. |
+Run the host suite from the repository root with Python 3 and a native GCC or Clang.
 
-The hardware runner supports modes 0–6. Mode 0 checks combined bring-up. Mode 1 checks GPIO and alerts. Mode 2 checks the UARTs. Mode 3 checks the I2C OLED. Mode 4 checks the SPI MPU-9250 and auxiliary AK8963. Modes 5 and 6 check the BMP280 and PPG respectively. Check MPU device ID 0x71, near-1 g acceleration magnitude at rest, near-zero stationary angular rate and changing magnetic field when rotating the board. Verify lost wiring yields bounded errors. Follow the separate target setup in [Keil setup](KEIL_SETUP.md).
+```sh
+python project/tests/run_host.py --cc gcc
+```
 
-For desktop verification use a C99 compiler with `project/Inc` on the include path. Compile and run `tests/integration/test_app_types.c` as its own executable. Compile and run `tests/signal-processing/test_calibration.c` with `Src/signal-processing/calibration.c` and the standard math library (use `-lm` where required). Compile and run `tests/signal-processing/test_filters.c` with `Src/signal-processing/filters.c`, `Src/signal-processing/imu_filter.c`, `Src/signal-processing/ppg_filter.c` and the standard math library. The target and diagnostic firmware require ARM startup and CMSIS device headers.
+The suite checks filter response and BPM, calibration, Madgwick 6-axis and 9-axis convergence and fallback, quaternion normalization, gravity and Euler angles, steps and cadence, pressure-to-height conversion, motion windows, activity transitions, direction, fall confirmation and rejection, ACK, scheduler rollover, snapshot staleness, NMEA parsing and CSV formatting. Tests use deterministic synthetic data. The NMEA and CSV tests use transport stubs.
+
+## Executed checks
+
+The native suite passed 17 checks with MinGW-w64 GCC 16.2.0, using C11, optimization and warnings as errors. It includes a synthetic IMU sequence through calibration, fusion, fall confirmation, state publication and acknowledgment. The altitude test compares the BMP280-range calculation with the full formula over an 81 by 81 grid from 30 to 110 kPa and enforces 2.5 cm agreement.
+
+All modes were rebuilt with Keil µVision 5.43 and Arm Compiler 6.24. Each linked with zero errors and zero warnings after size optimization and MicroLIB. Earlier builds hit the Lite linker limit. The final builds use bounded fixed-point telemetry formatting, a compact numeric NMEA parser and a pressure-range altitude calculation.
+
+| Mode | Code bytes | Read-only data bytes | Initialized bytes | Zero-initialized bytes | Flash bytes | Main SRAM bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blinky | 1,386 | 442 | 4 | 4,104 | 1,832 | 4,108 |
+| Sensor Test | 19,020 | 628 | 4 | 17,576 | 19,652 | 17,580 |
+| Full System | 29,860 | 1,004 | 8 | 17,576 | 30,872 | 17,584 |
+
+Flash is code plus read-only and initialized data. Main SRAM is initialized plus zero-initialized data, including the startup stack. These values come from linker reports. Peak stack and execution time require board measurements.
+
+To reproduce, set the target C/C++ mode define and run Rebuild or use the following command with UV4 on PATH and a preexisting build directory.
+
+```powershell
+UV4.exe -r project/final_project.uvprojx -t Target_1 -o build/keil.log
+```
+
+Cppcheck 2.22.0 reported zero application findings in the full-system configuration with warning, performance and portability checks. The CMSIS GCC header's linker-symbol pointer comparison finding was suppressed.
+
+```powershell
+$cmsis = 'cube-mx/project-pinmapping/Drivers/CMSIS'
+cppcheck --std=c11 --platform=unix32 --enable=warning,performance,portability --suppress=missingIncludeSystem '--suppress=comparePointers:*/cmsis_gcc.h' -DAPP_MODE=3 -D__GNUC__=16 -Iproject/Inc "-I$cmsis/Include" "-I$cmsis/Device/ST/STM32F4xx/Include" project/Src
+```
+
+The laptop smoke test verified malformed-row rejection, mocked logging of 30 rows, fall alert output and headless PNG generation using Python 3.14, pyserial 3.5 and matplotlib 3.11.2. Dashboard argument parsing was exercised. Live dashboard rendering and physical UART remain hardware checks.
+
+## Laptop tools
+
+`pyserial` provides COM-port access and `matplotlib` provides plotting. They are laptop-only dependencies.
+
+```sh
+python -m pip install pyserial matplotlib
+python project/tools/serial_logger.py COM5 session.csv --baud 115200
+python project/tools/plot_sensor_data.py session.csv --output session.png
+python project/tools/dashboard.py COM5 --baud 115200 --log live.csv
+```
+
+Use a different output filename for each session. The logger and dashboard each need exclusive use of the serial port. The logger validates each CSV row, writes a header, records valid rows and reports new fall alerts. The dashboard shows recent samples and the MCU's current alert. A simulator replay can exercise host software without a head-mounted setup or physical fall.
+
+## Hardware checks still required
+
+| Check | Expected observation |
+| --- | --- |
+| Clock and SWD | Blinky switches PD12 every 500 ms. The debugger can halt and resume on SWD. |
+| Boot IDs | MPU 0x71, AK 0x48, BMP 0x58, MAX30100 0x11 or 30102 0x15. OLED shows 407 in sensor-test mode. |
+| UART and GPS | USART3 reports IDs and counters. USART2 accrues valid NMEA checksums, then a position fix outdoors. |
+| I2C timing | Both lines idle high. At 400 kHz rise time is ≤300 ns. Scope the one-, two- and multi-byte reads, including repeated START and final NACK/STOP. |
+| MPU and AK8963 | About 100 samples/s. Verify ±g on each axis and yaw response under known rotations. Remove magnetic evidence and check pitch/roll continuity. |
+| PPG | Stable contact yields plausible BPM on the OLED and CSV. Remove the finger and check that the BPM validity bit clears. Check FIFO loss under delayed service. |
+| Pressure and movement | Hold pressure steady for the baseline, repeat a known height change, count steps manually and compare walking/running/stairs traces with timestamps. |
+| Fall path | Replay labeled or controlled fixture motion and quiet periods. Check candidate rejection, latched alert, persistent counters and both acknowledgments. |
+| Timing and faults | Scope IMU sample intervals during OLED and telemetry traffic, measure worst-case task duration, and exercise disconnect/reconnect and stuck-bus recovery. |
+
+Follow the [Keil procedure](KEIL_SETUP.md) for the first hardware test. Synthetic transitions do not establish real-world sensitivity, specificity or clinical performance.

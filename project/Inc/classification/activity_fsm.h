@@ -25,6 +25,8 @@ typedef struct
     bool cadence_valid;
     bool altitude_valid;
     bool direction_valid;
+    bool stillness_blocked;     /* Rotation, variance or fresh steps veto stillness. */
+    bool stair_evidence_failed; /* Step count or height per step veto stairs. */
 
 } ActivityFeatures_t;
 

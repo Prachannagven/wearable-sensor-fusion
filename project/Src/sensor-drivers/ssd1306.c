@@ -133,31 +133,37 @@ void OLED_Fill(OLED_Handle_t *oled, OLED_Color_t color) {
     oled->is_dirty = true;
 }
 
-Sensor_Status_t OLED_Flush_Blocking(OLED_Handle_t *oled) {
+Sensor_Status_t OLED_BeginFlush(OLED_Handle_t *oled) {
     if (oled == NULL) return SENSOR_ERR_PARAM;
-    if (oled->busy)   return SENSOR_BUSY;
-
-    oled->busy = true;
+    if (oled->busy) return SENSOR_BUSY;
     Sensor_Status_t st = oled_set_full_window(oled);
-    if (st != SENSOR_OK) {
-        oled->busy = false;
-        return st;
-    }
-
-    /* Send 1024-byte framebuffer in 16-byte chunks so I2C bus stays responsive */
-    for (uint16_t offset = 0U; offset < OLED_FB_SIZE; offset = (uint16_t)(offset + 16U)) {
-        Drv_Status_t dst = I2C_MemWrite_Blocking(oled->bus, oled->dev_addr,
-                                                 OLED_CTRL_DATA_STREAM,
-                                                 &oled->framebuffer[offset], 16U);
-        if (dst != DRV_OK) {
-            oled->busy = false;
-            return drv_to_sensor_status(dst);
-        }
-    }
-
-    oled->busy     = false;
-    oled->is_dirty = false;
+    if (st != SENSOR_OK) return st;
+    oled->flush_offset = 0U;
+    oled->busy = true;
     return SENSOR_OK;
+}
+
+Sensor_Status_t OLED_FlushChunk(OLED_Handle_t *oled) {
+    if (oled == NULL || !oled->busy) return SENSOR_ERR_PARAM;
+    const uint16_t chunk = 32U;
+    const Drv_Status_t st = I2C_MemWrite_Blocking(oled->bus, oled->dev_addr, OLED_CTRL_DATA_STREAM,
+                                                &oled->framebuffer[oled->flush_offset], chunk);
+    if (st != DRV_OK) {
+        oled->busy = false;
+        return drv_to_sensor_status(st);
+    }
+    oled->flush_offset += chunk;
+    if (oled->flush_offset == OLED_FB_SIZE) {
+        oled->busy = false;
+        oled->is_dirty = false;
+    }
+    return SENSOR_OK;
+}
+
+Sensor_Status_t OLED_Flush_Blocking(OLED_Handle_t *oled) {
+    Sensor_Status_t st = OLED_BeginFlush(oled);
+    while (st == SENSOR_OK && oled->busy) st = OLED_FlushChunk(oled);
+    return st;
 }
 
 bool OLED_IsBusy(const OLED_Handle_t *oled) {
@@ -353,4 +359,29 @@ void OLED_ShowFallAlert(OLED_Handle_t *oled) {
     /* Bold exclamation mark in center */
     OLED_FillRect(oled, 60U, 14U, 8U, 24U, OLED_COLOR_WHITE);
     OLED_FillRect(oled, 60U, 44U, 8U, 8U, OLED_COLOR_WHITE);
+}
+void OLED_DrawText(OLED_Handle_t *oled, uint8_t x, uint8_t y, const char *text, uint8_t scale) {
+    static const uint8_t letters[26][5] = {
+        {2,5,7,5,5},{6,5,6,5,6},{3,4,4,4,3},{6,5,5,5,6},{7,4,6,4,7},
+        {7,4,6,4,4},{3,4,5,5,3},{5,5,7,5,5},{7,2,2,2,7},{1,1,1,5,2},
+        {5,5,6,5,5},{4,4,4,4,7},{5,7,7,5,5},{5,7,7,7,5},{2,5,5,5,2},
+        {6,5,6,4,4},{2,5,5,3,1},{6,5,6,5,5},{3,4,2,1,6},{7,2,2,2,2},
+        {5,5,5,5,7},{5,5,5,5,2},{5,5,7,7,5},{5,5,2,5,5},{5,5,2,2,2},{7,1,2,4,7}
+    };
+    static const uint8_t dash[5] = {0,0,7,0,0};
+    if (oled == NULL || text == NULL || scale == 0U || scale > 8U) return;
+    for (unsigned left = x; *text != '\0' && left < OLED_WIDTH; ++text, left += 4U*scale) {
+        const uint8_t *rows = NULL;
+        if (*text >= 'A' && *text <= 'Z') rows = letters[*text - 'A'];
+        else if (*text >= '0' && *text <= '9') rows = g_digit_3x5[*text - '0'];
+        else if (*text == '-') rows = dash;
+        if (rows == NULL) continue;
+        for (unsigned row = 0; row < 5; ++row) {
+            for (unsigned col = 0; col < 3; ++col) {
+                if ((rows[row] & (4U >> col)) != 0U)
+                    OLED_FillRect(oled, (uint8_t)(left + col*scale), (uint8_t)(y + row*scale),
+                                  scale, scale, OLED_COLOR_WHITE);
+            }
+        }
+    }
 }

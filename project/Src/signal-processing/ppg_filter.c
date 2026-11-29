@@ -1,4 +1,5 @@
 #include "signal-processing/ppg_filter.h"
+#include "thresholds.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -21,29 +22,29 @@ PpgFilterOutput_t PpgFilter_Update(PpgFilter_t *filter, const PPG_Data_t *sample
     const float inverted_ac = baseline - ir;
     output.pulse_ac = Ema_Update(&filter->low_pass, MovAvg_Update(&filter->smooth, inverted_ac));
     const float amplitude = Ema_Update(&filter->amplitude, fabsf(output.pulse_ac));
-    output.good = contact && amplitude > 30.0f && amplitude < 0.1f * baseline;
+    output.good = contact && amplitude > PPG_AC_MIN_COUNTS && amplitude < PPG_AC_MAX_FRACTION * baseline;
     return output;
 }
 
 void BpmFilter_Init(BpmFilter_t *filter) {
     *filter = (BpmFilter_t){0};
-    Median5_Init(&filter->median);
+    Ema_Init(&filter->average, 0.25f);
 }
 
 bool BpmFilter_Update(BpmFilter_t *filter, float bpm, bool signal_good, float *filtered_bpm) {
     *filtered_bpm = filter->last_bpm;
-    if (!signal_good || !isfinite(bpm) || bpm < 40.0f || bpm > 200.0f) {
+    if (!signal_good || !isfinite(bpm) || bpm < PPG_MIN_BPM || bpm > PPG_MAX_BPM) {
         filter->rejects = 0;
         return false;
     }
 
     /* Hold the estimate through three large jumps before accepting new input. */
-    if (filter->last_bpm > 0.0f && fabsf(bpm - filter->last_bpm) > 25.0f && filter->rejects < 3) {
+    if (filter->last_bpm > 0.0f && fabsf(bpm - filter->last_bpm) > PPG_BPM_JUMP && filter->rejects < 3) {
         ++filter->rejects;
         return false;
     }
     filter->rejects = 0;
-    filter->last_bpm = Median5_Update(&filter->median, bpm);
+    filter->last_bpm = Ema_Update(&filter->average, bpm);
     *filtered_bpm = filter->last_bpm;
     return true;
 }

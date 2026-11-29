@@ -3,7 +3,7 @@
 #include "periph-drivers/gpio.h"
 
 Drv_Status_t SPI_Bus_Init(SPI_Bus_t *spi, const SPI_BusCfg_t *cfg) {
-    if (spi == NULL || cfg == NULL || cfg->instance == NULL) return DRV_PARAM;
+    if (spi == NULL || cfg == NULL || cfg->instance != BOARD_IMU_SPI) return DRV_PARAM;
 
     spi->instance   = cfg->instance;
     spi->timeout_ms = (cfg->timeout_ms > 0U) ? cfg->timeout_ms : 50U;
@@ -25,7 +25,8 @@ Drv_Status_t SPI_Bus_Init(SPI_Bus_t *spi, const SPI_BusCfg_t *cfg) {
 
     SPI_TypeDef *s = cfg->instance;
     s->CR1 = 0U;
-    s->CR1 = SPI_CR1_MSTR | SPI_CR1_SSM | SPI_CR1_SSI | (cfg->prescaler & SPI_CR1_BR_Msk);
+    s->CR1 = SPI_CR1_MSTR | SPI_CR1_SSM | SPI_CR1_SSI | (cfg->prescaler & SPI_CR1_BR_Msk) |
+             (cfg->mode & (SPI_CR1_CPOL | SPI_CR1_CPHA));
     s->CR2 = 0U;
     s->CR1 |= SPI_CR1_SPE;
     return DRV_OK;
@@ -108,7 +109,7 @@ Drv_Status_t SPI_Transmit_DMA_Start(SPI_Bus_t *spi, DMA_Stream_TypeDef *dma_tx_s
 
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA1EN;
     dma_tx_stream->CR &= ~DMA_SxCR_EN;
-    while ((dma_tx_stream->CR & DMA_SxCR_EN) != 0U) {}
+    if ((dma_tx_stream->CR & DMA_SxCR_EN) != 0U) return DRV_BUSY;
 
     dma_tx_stream->PAR  = (uintptr_t)&spi->instance->DR;
     dma_tx_stream->M0AR = (uintptr_t)tx_data;
@@ -124,7 +125,8 @@ Drv_Status_t SPI_Transmit_DMA_Start(SPI_Bus_t *spi, DMA_Stream_TypeDef *dma_tx_s
 
 void SPI_DMA_TxComplete(SPI_Bus_t *spi) {
     if (spi == NULL || spi->instance == NULL) return;
-    while ((spi->instance->SR & SPI_SR_BSY) != 0U) {}
+    const uint32_t start = Timer_NowUs();
+    while ((spi->instance->SR & SPI_SR_BSY) != 0U && Timer_NowUs() - start < 100U) {}
     spi->instance->CR2 &= ~SPI_CR2_TXDMAEN;
     spi->busy = false;
 }

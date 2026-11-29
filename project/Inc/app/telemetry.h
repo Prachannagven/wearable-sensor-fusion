@@ -8,7 +8,7 @@ extern "C" {
 #include "app_types.h"
 #include "periph-drivers/uart.h"
 
-#define TELEMETRY_TX_BUF_SIZE  256U
+#define TELEMETRY_TX_BUF_SIZE  320U
 #define TELEMETRY_RX_BUF_SIZE  64U
 
 typedef enum {
@@ -53,6 +53,10 @@ typedef struct {
     uint8_t            rx_buf[TELEMETRY_RX_BUF_SIZE];
     volatile bool      tx_busy;
 } Telemetry_Handle_t;
+
+/* Full-system CSV schema. Returned length excludes the trailing NUL. */
+const char *Telemetry_CsvHeader(void);
+int Telemetry_FormatCsv(char *line, size_t capacity, const SystemState_t *state);
 
 Sensor_Status_t     Telemetry_Init(Telemetry_Handle_t *telem, UART_Port_t *uart,
                                    DMA_Stream_TypeDef *dma_tx_stream, uint32_t dma_tx_channel,

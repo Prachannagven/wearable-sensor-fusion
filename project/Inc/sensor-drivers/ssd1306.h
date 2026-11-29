@@ -55,6 +55,7 @@ typedef struct {
     uint8_t       cursor_y;
     volatile bool busy;
     bool          is_dirty;
+    uint16_t flush_offset;
 } OLED_Handle_t;
 
 /* Init & Hardware Control */
@@ -74,6 +75,10 @@ Sensor_Status_t OLED_SetOrientation(OLED_Handle_t *oled, OLED_Orientation_t orie
 void            OLED_Clear(OLED_Handle_t *oled);
 void            OLED_Fill(OLED_Handle_t *oled, OLED_Color_t color);
 Sensor_Status_t OLED_Flush_Blocking(OLED_Handle_t *oled);
+/* A frame remains owned by the flush until busy clears. */
+Sensor_Status_t OLED_BeginFlush(OLED_Handle_t *oled);
+Sensor_Status_t OLED_FlushChunk(OLED_Handle_t *oled);
+void OLED_DrawText(OLED_Handle_t *oled, uint8_t x, uint8_t y, const char *text, uint8_t scale);
 bool            OLED_IsBusy(const OLED_Handle_t *oled);
 
 /* Drawing Primitives */

@@ -17,7 +17,7 @@
           <Vendor>STMicroelectronics</Vendor>
           <PackID>Keil.STM32F4xx_DFP.2.17.1</PackID>
           <PackURL>https://www.keil.com/pack/</PackURL>
-          <Cpu>IRAM(0x20000000,0x00020000) IRAM2(0x10000000,0x00010000) IROM(0x08000000,0x00100000) CPUTYPE("Cortex-M4") FPU2 DSP CLOCK(12000000) ELITTLE</Cpu>
+          <Cpu>IRAM(0x20000000,0x00020000) IRAM2(0x10000000,0x00010000) IROM(0x08000000,0x00100000) CPUTYPE("Cortex-M4") FPU2 DSP CLOCK(168000000) ELITTLE</Cpu>
           <FlashUtilSpec></FlashUtilSpec>
           <StartupFile></StartupFile>
           <FlashDriverDll>UL2CM3(-S0 -C0 -P0 -FD20000000 -FC1000 -FN1 -FF0STM32F4xx_1024 -FS08000000 -FL0100000 -FP0($$Device:STM32F407VGTx$CMSIS\Flash\STM32F4xx_1024.FLM))</FlashDriverDll>
@@ -189,7 +189,7 @@
             <hadIRAM2>1</hadIRAM2>
             <hadIROM2>0</hadIROM2>
             <StupSel>8</StupSel>
-            <useUlib>0</useUlib>
+            <useUlib>1</useUlib>
             <EndSel>0</EndSel>
             <uLtcg>0</uLtcg>
             <nSecure>0</nSecure>
@@ -313,7 +313,7 @@
           </ArmAdsMisc>
           <Cads>
             <interw>1</interw>
-            <Optim>1</Optim>
+            <Optim>7</Optim>
             <oTime>0</oTime>
             <SplitLS>0</SplitLS>
             <OneElfS>1</OneElfS>
@@ -336,8 +336,8 @@
             <v6WtE>0</v6WtE>
             <v6Rtti>0</v6Rtti>
             <VariousControls>
-              <MiscControls></MiscControls>
-              <Define></Define>
+              <MiscControls>-Oz -std=c11 -Wall -Wextra -fhonor-nans -fhonor-infinities</MiscControls>
+              <Define>STM32F407xx</Define>
               <Undefine></Undefine>
               <IncludePath>.\Inc</IncludePath>
             </VariousControls>
@@ -381,7 +381,169 @@
       </TargetOption>
       <Groups>
         <Group>
-          <GroupName>Source Group 1</GroupName>
+          <GroupName>Wearable firmware</GroupName>
+          <Files>
+            <File>
+              <FileName>alert_io.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\app\alert_io.c</FilePath>
+            </File>
+            <File>
+              <FileName>display_manager.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\app\display_manager.c</FilePath>
+            </File>
+            <File>
+              <FileName>scheduler.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\app\scheduler.c</FilePath>
+            </File>
+            <File>
+              <FileName>sensor_manager.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\app\sensor_manager.c</FilePath>
+            </File>
+            <File>
+              <FileName>state_manager.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\app\state_manager.c</FilePath>
+            </File>
+            <File>
+              <FileName>telemetry.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\app\telemetry.c</FilePath>
+            </File>
+            <File>
+              <FileName>activity_fsm.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\classification\activity_fsm.c</FilePath>
+            </File>
+            <File>
+              <FileName>direction_estimation.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\classification\direction_estimation.c</FilePath>
+            </File>
+            <File>
+              <FileName>fall_fsm.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\classification\fall_fsm.c</FilePath>
+            </File>
+            <File>
+              <FileName>main.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\main.c</FilePath>
+            </File>
+            <File>
+              <FileName>gpio.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\periph-drivers\gpio.c</FilePath>
+            </File>
+            <File>
+              <FileName>i2c.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\periph-drivers\i2c.c</FilePath>
+            </File>
+            <File>
+              <FileName>rcc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\periph-drivers\rcc.c</FilePath>
+            </File>
+            <File>
+              <FileName>spi.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\periph-drivers\spi.c</FilePath>
+            </File>
+            <File>
+              <FileName>timer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\periph-drivers\timer.c</FilePath>
+            </File>
+            <File>
+              <FileName>uart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\periph-drivers\uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>ak8963.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\sensor-drivers\ak8963.c</FilePath>
+            </File>
+            <File>
+              <FileName>bmp280.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\sensor-drivers\bmp280.c</FilePath>
+            </File>
+            <File>
+              <FileName>max30100.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\sensor-drivers\max30100.c</FilePath>
+            </File>
+            <File>
+              <FileName>mpu9250.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\sensor-drivers\mpu9250.c</FilePath>
+            </File>
+            <File>
+              <FileName>neo6m.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\sensor-drivers\neo6m.c</FilePath>
+            </File>
+            <File>
+              <FileName>ssd1306.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\sensor-drivers\ssd1306.c</FilePath>
+            </File>
+            <File>
+              <FileName>altitude.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\altitude.c</FilePath>
+            </File>
+            <File>
+              <FileName>calibration.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\calibration.c</FilePath>
+            </File>
+            <File>
+              <FileName>feature_extraction.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\feature_extraction.c</FilePath>
+            </File>
+            <File>
+              <FileName>filters.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\filters.c</FilePath>
+            </File>
+            <File>
+              <FileName>heart_rate.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\heart_rate.c</FilePath>
+            </File>
+            <File>
+              <FileName>imu_filter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\imu_filter.c</FilePath>
+            </File>
+            <File>
+              <FileName>madgwick.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\madgwick.c</FilePath>
+            </File>
+            <File>
+              <FileName>orientation.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\orientation.c</FilePath>
+            </File>
+            <File>
+              <FileName>ppg_filter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\ppg_filter.c</FilePath>
+            </File>
+            <File>
+              <FileName>step_detection.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal-processing\step_detection.c</FilePath>
+            </File>
+          </Files>
         </Group>
         <Group>
           <GroupName>::CMSIS</GroupName>

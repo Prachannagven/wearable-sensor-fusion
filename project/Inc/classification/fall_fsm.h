@@ -73,6 +73,7 @@ typedef struct
 {
     Fall_State_t current_state;
 
+    uint32_t possible_count, confirmed_count, rejected_count;
     uint32_t state_enter_ms;
     uint32_t event_timestamp_ms;
     uint32_t confirmation_timestamp_ms;

@@ -11,12 +11,13 @@ extern "C" {
 typedef struct {
     MPU9250_Handle_t *imu;
     Vec3f_t adjustment;
+    uint8_t who_am_i;
     bool initialized;
 } AK8963_Handle_t;
 
 /* Uses the MPU-9250 auxiliary I2C master. Call from its foreground bus owner. */
 Sensor_Status_t AK8963_Init(AK8963_Handle_t *dev, MPU9250_Handle_t *imu);
-/* Updates only the magnetic fields of imu->data, in native AK8963 axes and microtesla. */
+/* Call once per fresh MPU acquisition. Updates only the magnetic fields of imu->data, in native AK8963 axes and microtesla. */
 Sensor_Status_t AK8963_ReadSample(AK8963_Handle_t *dev);
 
 #ifdef __cplusplus

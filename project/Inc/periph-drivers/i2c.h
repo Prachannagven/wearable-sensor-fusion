@@ -23,6 +23,12 @@ typedef struct {
 } I2C_Bus_t;
 
 Drv_Status_t I2C_Bus_Init(I2C_Bus_t *bus, const I2C_BusCfg_t *cfg);
+/* Unshifted seven-bit addresses. Register reads use a repeated START. */
+Drv_Status_t I2C_Read7(I2C_Bus_t *bus, uint8_t address, uint8_t *data, uint16_t len);
+Drv_Status_t I2C_Write7(I2C_Bus_t *bus, uint8_t address, const uint8_t *data, uint16_t len);
+Drv_Status_t I2C_MemRead7(I2C_Bus_t *bus, uint8_t address, uint8_t reg, uint8_t *data, uint16_t len);
+Drv_Status_t I2C_MemWrite7(I2C_Bus_t *bus, uint8_t address, uint8_t reg, const uint8_t *data, uint16_t len);
+/* Legacy driver entry points take a shifted address byte. */
 Drv_Status_t I2C_MemWrite_Blocking(I2C_Bus_t *bus, uint16_t dev_addr_8bit, uint8_t reg_addr,
                                    const uint8_t *data, uint16_t len);
 Drv_Status_t I2C_MemRead_Blocking(I2C_Bus_t *bus, uint16_t dev_addr_8bit, uint8_t reg_addr,

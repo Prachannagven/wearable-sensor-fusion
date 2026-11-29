@@ -107,16 +107,24 @@ Sensor_Status_t BMP280_TriggerForcedMeasurement(BMP280_Handle_t *dev) {
     return BMP280_SetMode(dev, BMP280_MODE_FORCED);
 }
 
-Sensor_Status_t BMP280_ReadSample(BMP280_Handle_t *dev) {
+Sensor_Status_t BMP280_ReadPressureTemperature(BMP280_Handle_t *dev) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
     dev->data.valid = false;
     dev->data.altitude_valid = false;
     Sensor_Status_t st = BMP280_ReadRaw_Blocking(dev);
     if (st != SENSOR_OK) return st;
+    if (dev->raw.adc_p == 0x80000 || dev->raw.adc_t == 0x80000)
+        return SENSOR_ERR_NOT_READY;
     dev->data.timestamp_ms = GetTick_ms();
     (void)BMP280_CompensateTemp(dev, dev->raw.adc_t);
     if (BMP280_CompensatePressure(dev, dev->raw.adc_p) <= 0.0f) return SENSOR_ERR_NOT_READY;
     dev->data.valid = true;
+    return SENSOR_OK;
+}
+
+Sensor_Status_t BMP280_ReadSample(BMP280_Handle_t *dev) {
+    const Sensor_Status_t status = BMP280_ReadPressureTemperature(dev);
+    if (status != SENSOR_OK) return status;
     if (dev->ref_pressure_pa > 0.0f) {
         dev->data.rel_altitude_m = BMP280_GetRelativeAltitude(dev, dev->data.pressure_pa);
         dev->data.altitude_valid = true;
@@ -158,10 +166,11 @@ void BMP280_DMA_RxCpltCallback(BMP280_Handle_t *dev) {
 
 float BMP280_CompensateTemp(BMP280_Handle_t *dev, int32_t adc_t) {
     if (dev == NULL) return 0.0f;
-    int32_t var1 = ((((adc_t >> 3) - ((int32_t)dev->trim.dig_T1 << 1))) * ((int32_t)dev->trim.dig_T2)) >> 11;
-    int32_t var2 = (((((adc_t >> 4) - ((int32_t)dev->trim.dig_T1)) *
-                      ((adc_t >> 4) - ((int32_t)dev->trim.dig_T1))) >> 12) *
-                    ((int32_t)dev->trim.dig_T3)) >> 14;
+    const int64_t d1 = (adc_t >> 3) - 2LL * dev->trim.dig_T1;
+    const int64_t d2 = (adc_t >> 4) - dev->trim.dig_T1;
+    const int32_t var1 = (int32_t)((d1 * dev->trim.dig_T2) >> 11);
+    const int32_t var2 = (int32_t)((((d2 * d2) >> 12) * dev->trim.dig_T3) >> 14);
+
     dev->t_fine = var1 + var2;
     dev->data.temp_c = (float)((dev->t_fine * 5 + 128) >> 8) * 0.01f;
     return dev->data.temp_c;
@@ -171,9 +180,9 @@ float BMP280_CompensatePressure(BMP280_Handle_t *dev, int32_t adc_p) {
     if (dev == NULL) return 0.0f;
     int64_t var1 = ((int64_t)dev->t_fine) - 128000LL;
     int64_t var2 = var1 * var1 * (int64_t)dev->trim.dig_P6;
-    var2 += ((var1 * (int64_t)dev->trim.dig_P5) << 17);
-    var2 += (((int64_t)dev->trim.dig_P4) << 35);
-    var1 = ((var1 * var1 * (int64_t)dev->trim.dig_P3) >> 8) + ((var1 * (int64_t)dev->trim.dig_P2) << 12);
+    var2 += (var1 * dev->trim.dig_P5 * 131072LL);
+    var2 += (dev->trim.dig_P4 * 34359738368LL);
+    var1 = ((var1 * var1 * (int64_t)dev->trim.dig_P3) >> 8) + (var1 * dev->trim.dig_P2 * 4096LL);
     var1 = (((((int64_t)1) << 47) + var1)) * ((int64_t)dev->trim.dig_P1) >> 33;
     if (var1 == 0LL) return 0.0f;
 
@@ -181,7 +190,7 @@ float BMP280_CompensatePressure(BMP280_Handle_t *dev, int32_t adc_p) {
     p = (((p << 31) - var2) * 3125LL) / var1;
     var1 = (((int64_t)dev->trim.dig_P9) * (p >> 13) * (p >> 13)) >> 25;
     var2 = (((int64_t)dev->trim.dig_P8) * p) >> 19;
-    p = ((p + var1 + var2) >> 8) + (((int64_t)dev->trim.dig_P7) << 4);
+    p = ((p + var1 + var2) >> 8) + (dev->trim.dig_P7 * 16LL);
 
     dev->data.pressure_pa = (float)p / 256.0f;
     return dev->data.pressure_pa;

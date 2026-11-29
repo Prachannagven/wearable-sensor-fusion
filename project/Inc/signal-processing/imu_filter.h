@@ -12,6 +12,8 @@ typedef struct {
     Vec3f_t gyro_dps;
     float accel_magnitude_g;
     float impact_magnitude_g;
+    float raw_accel_magnitude_g;
+    bool jerk_valid;
     float impact_magnitude_rate_g_s; /* Signed derivative of total impact magnitude. */
     Orientation_t orientation;
     float tilt_from_rest_deg;
@@ -23,13 +25,15 @@ typedef struct {
     bool calibrated;
     Vec3f_t gyro_bias_dps;
     Vec3f_t resting_gravity;
-    Median3 median[6];
+    Vec3f_t cal_reference, mag_bias_uT;
     MovAvg average[6];
     Ema impact[3];
     MadgwickFilter orientation_filter;
     uint32_t last_sample_ms;
     float previous_impact_g;
-    bool have_sample;
+    bool have_sample, mag_locked;
+    uint32_t last_mag_ms;
+    float mag_correction_s;
 } ImuFilter_t;
 
 /* Init starts a new stationary calibration. Feed fresh samples near 100 Hz.

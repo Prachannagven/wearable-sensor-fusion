@@ -11,6 +11,7 @@ typedef struct {
     SPI_TypeDef *instance;    /* SPI2 */
     uint32_t     prescaler;   /* SPI_CR1_BR_* on APB1 = 42 MHz. BR[2:0]: 000=/2 001=/4 010=/8 011=/16 100=/32. SPI_CR1_BR_2 (100) = 42 MHz / 32 = 1.3125 MHz */
     uint32_t     timeout_ms;
+    uint32_t mode; /* SPI_CR1_CPOL and SPI_CR1_CPHA bits. */
 } SPI_BusCfg_t;
 
 typedef struct {

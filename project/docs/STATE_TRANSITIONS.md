@@ -1,22 +1,25 @@
-# Activity and emergency state transitions
+# Activity and fall transitions
 
-The classifiers implement these transitions. Thresholds still require validation with labeled trials.
+The thresholds in `Inc/thresholds.h` are initial settings requiring labeled trials on the intended mount.
 
-## Activity and direction
+## Activity
 
-Begin in `ACT_UNKNOWN` until sufficient evidence arrives. Low motion supports `ACT_STANDING_STILL`. Sustained gait supports `ACT_WALKING`, and higher sustained cadence and impact support `ACT_RUNNING`. Sustained positive or negative altitude trend with gait supports `ACT_WALKING_UPSTAIRS` or `ACT_WALKING_DOWNSTAIRS`. Apply dwell and hysteresis when entering and leaving states. Losing usable features may return the activity to unknown.
+- **Still** requires sustained low dynamic RMS, variance and gyro RMS with no recent steps. RMS and cadence limits relax while already still.
+- **Walking** requires cadence based on at least two steps and sufficient dynamic RMS. Missing pressure evidence permits level walking.
+- **Running** requires cadence ≥120 steps/min and dynamic peak ≥0.45 g. Hold using the lower 105 steps/min and 0.35 g thresholds. Walking resumes when its gait evidence is sufficient.
+- **Stairs** requires compatible walking gait, at least two steps in the altitude window, height change per step of 0.07–0.32 m and ascending or descending altitude rate of at least 0.12 m/s in magnitude. Existing stair states use the 0.07 m/s threshold. Level stepping favors walking.
+- A candidate must repeat across windows and persist for 1000 ms, or 800 ms for contradictory evidence leading to unknown. Expired inertial or step evidence starts a 1000 ms invalid-data timer and immediately clears direction and confidence.
+- Direction uses signed forward-axis acceleration near accepted step peaks. `APP_DIRECTION_POLARITY` defaults to zero pending a labeled mounting trial. A valid score uses at least three recent steps, acceleration magnitude, phase-sign consistency, hysteresis and 500 ms dwell.
 
-Estimate direction independently for walking or running. Use `DIR_FORWARD` or `DIR_BACKWARD` only with sufficient directional evidence. Emit `DIR_UNKNOWN` for ambiguous movement and all other states. Report confidence separately.
+## Fall
 
-## Falls
-
-| Current state | Evidence or input | Intended next state |
+| Current state | Condition | Result |
 | --- | --- | --- |
-| `FALL_STATE_MONITORING` | Rapid motion path detects an impact candidate | `FALL_STATE_IMPACT_VERIFY` |
-| `FALL_STATE_IMPACT_VERIFY` | Corroborating peak, tilt or motion evidence within the verification window | `FALL_STATE_INACTIVITY_CHECK` |
-| `FALL_STATE_IMPACT_VERIFY` | Evidence rejected or verification expires | `FALL_STATE_MONITORING` |
-| `FALL_STATE_INACTIVITY_CHECK` | Required post-impact stillness is observed | `FALL_STATE_ALERT_ACTIVE` and record confirmation time |
-| `FALL_STATE_INACTIVITY_CHECK` | Sustained motion resumes, candidate is invalidated or evaluation expires | `FALL_STATE_MONITORING` |
-| `FALL_STATE_ALERT_ACTIVE` | Application acknowledges the latched alert | `FALL_STATE_MONITORING` |
+| Monitoring | Acceleration ≥2.2 g **or** absolute jerk ≥12 g/s **or** acceleration ≤0.55 g for 80 ms **or** gyro ≥180 °/s with tilt change ≥45° | Timestamp candidate and enter impact verification. |
+| Impact verification | Before 1200 ms, valid acceleration ≥1.8 g if high impact did not start the candidate **or** valid gyro ≥180 °/s **or** valid tilt change ≥45° **or** valid fast RMS ≥0.30 g | Enter inactivity check. |
+| Impact verification | 1200 ms expires before corroboration | Reject and return to monitoring. |
+| Inactivity check | Valid fast RMS ≤0.06 g starts stillness and it persists for 2500 ms | Latch and count the alert. Retain the event timestamp. |
+| Inactivity check | Fast RMS ≥0.12 g persists for 500 ms **or** 8000 ms elapse in this state | Reject and return to monitoring. |
+| Alert active | Onboard button or console `D` | Acknowledge and return to monitoring. Retain the confirmed event and counts. |
 
-Activity changes do not clear an alert. Use the fast motion path for impacts that could disappear within an activity window. Tune timing, hysteresis, and behavior with invalid or stale evidence before field use.
+The hysteresis band retains the current timer. Invalid motion cancels the stillness and recovery timers. Optional pressure and pulse changes annotate the event. Movement classification has no effect on the alert latch. This detector has no clinical validation.

@@ -2,6 +2,11 @@
 #include "mpu9250_registers.h"
 
 #define MPU_I2C_MST_CTRL    0x24U
+#define MPU_I2C_SLV0_ADDR   0x25U
+#define MPU_I2C_SLV0_REG    0x26U
+#define MPU_I2C_SLV0_CTRL   0x27U
+#define MPU_EXT_SENS_DATA   0x49U
+#define MPU_I2C_SLV0_NACK   0x01U
 #define MPU_I2C_SLV4_ADDR   0x31U
 #define MPU_I2C_SLV4_REG    0x32U
 #define MPU_I2C_SLV4_DO     0x33U
@@ -12,13 +17,13 @@
 #define MPU_SLV4_DONE       0x40U
 #define MPU_LOST_ARB        0x20U
 #define MPU_SLV4_NACK       0x10U
-#define MPU_I2C_CLOCK_400KHZ 0x0DU
+#define MPU_I2C_CLOCK_400KHZ 0x4DU /* WAIT_FOR_ES + 400 kHz. */
 
 #define AK8963_ADDR        0x0CU
 #define AK8963_WIA         0x00U
 #define AK8963_ST1         0x02U
-#define AK8963_HXL         0x03U
-#define AK8963_ST2         0x09U
+
+
 #define AK8963_CNTL1       0x0AU
 #define AK8963_ASAX        0x10U
 #define AK8963_ID          0x48U
@@ -67,6 +72,7 @@ Sensor_Status_t AK8963_Init(AK8963_Handle_t *dev, MPU9250_Handle_t *imu) {
     if (dev == NULL || imu == NULL) return SENSOR_ERR_PARAM;
     dev->imu = imu;
     dev->initialized = false;
+    dev->who_am_i = 0U;
     imu->data.mag_valid = false;
 
     Sensor_Status_t st = MPU9250_WriteRegister(imu, MPU_I2C_MST_CTRL, MPU_I2C_CLOCK_400KHZ);
@@ -77,6 +83,7 @@ Sensor_Status_t AK8963_Init(AK8963_Handle_t *dev, MPU9250_Handle_t *imu) {
     uint8_t id;
     st = aux_transfer(imu, AK8963_WIA, &id, true);
     if (st != SENSOR_OK) return st;
+    dev->who_am_i = id;
     if (id != AK8963_ID) return SENSOR_ERR_ID;
     st = set_mode(imu, 0x00U); /* Power down before changing mode. */
     if (st != SENSOR_OK) return st;
@@ -97,8 +104,15 @@ Sensor_Status_t AK8963_Init(AK8963_Handle_t *dev, MPU9250_Handle_t *imu) {
     dev->adjustment.x = ((float)asa[0] - 128.0f) / 256.0f + 1.0f;
     dev->adjustment.y = ((float)asa[1] - 128.0f) / 256.0f + 1.0f;
     dev->adjustment.z = ((float)asa[2] - 128.0f) / 256.0f + 1.0f;
-    st = set_mode(imu, 0x12U); /* 16-bit, continuous 8 Hz for diagnostic reads. */
-    dev->initialized = (st == SENSOR_OK);
+    st = set_mode(imu, 0x16U); /* Continuous 100 Hz, 16-bit. */
+    if (st != SENSOR_OK) return st;
+    st = MPU9250_WriteRegister(imu, MPU_I2C_SLV0_ADDR, AK8963_ADDR | 0x80U);
+    if (st != SENSOR_OK) return st;
+    st = MPU9250_WriteRegister(imu, MPU_I2C_SLV0_REG, AK8963_ST1);
+    if (st != SENSOR_OK) return st;
+    /* Shadow ST1, six data bytes and ST2 on each MPU sampling cycle. */
+    st = MPU9250_WriteRegister(imu, MPU_I2C_SLV0_CTRL, 0x88U);
+    dev->initialized = st == SENSOR_OK;
     return st;
 }
 
@@ -106,28 +120,20 @@ Sensor_Status_t AK8963_ReadSample(AK8963_Handle_t *dev) {
     if (dev == NULL || !dev->initialized) return SENSOR_ERR_PARAM;
     MPU9250_Handle_t *imu = dev->imu;
     uint8_t status;
-    Sensor_Status_t st = aux_transfer(imu, AK8963_ST1, &status, true);
-    if (st == SENSOR_OK && (status & 0x01U) == 0U) return SENSOR_ERR_NOT_READY;
+    Sensor_Status_t st = MPU9250_ReadRegisters(imu, MPU_I2C_MST_STATUS, &status, 1U);
     imu->data.mag_valid = false;
     if (st != SENSOR_OK) return st;
-
-    uint32_t timestamp = GetTick_ms();
-    uint8_t data[6];
-    for (uint8_t i = 0U; i < sizeof(data); i++) {
-        st = aux_transfer(imu, (uint8_t)(AK8963_HXL + i), &data[i], true);
-        if (st != SENSOR_OK) break;
-    }
-    /* Reading ST2 ends the sensor's data lock, even after an incomplete read. */
-    Sensor_Status_t end = aux_transfer(imu, AK8963_ST2, &status, true);
+    if ((status & (MPU_I2C_SLV0_NACK | MPU_LOST_ARB)) != 0U) return SENSOR_ERR_BUS;
+    uint8_t data[8];
+    st = MPU9250_ReadRegisters(imu, MPU_EXT_SENS_DATA, data, sizeof(data));
     if (st != SENSOR_OK) return st;
-    if (end != SENSOR_OK) return end;
-    if ((status & 0x08U) != 0U) return SENSOR_ERR_NOT_READY;
+    if ((data[0] & 0x03U) != 0x01U || (data[7] & 0x18U) != 0x10U) return SENSOR_ERR_NOT_READY;
 
     const float scale = 4912.0f / 32760.0f;
-    imu->data.mag_uT.x = (float)(int16_t)((uint16_t)data[1] << 8 | data[0]) * scale * dev->adjustment.x;
-    imu->data.mag_uT.y = (float)(int16_t)((uint16_t)data[3] << 8 | data[2]) * scale * dev->adjustment.y;
-    imu->data.mag_uT.z = (float)(int16_t)((uint16_t)data[5] << 8 | data[4]) * scale * dev->adjustment.z;
-    imu->data.mag_timestamp_ms = timestamp;
+    imu->data.mag_uT.x = (float)(int16_t)((uint16_t)data[2] << 8 | data[1]) * scale * dev->adjustment.x;
+    imu->data.mag_uT.y = (float)(int16_t)((uint16_t)data[4] << 8 | data[3]) * scale * dev->adjustment.y;
+    imu->data.mag_uT.z = (float)(int16_t)((uint16_t)data[6] << 8 | data[5]) * scale * dev->adjustment.z;
+    imu->data.mag_timestamp_ms = imu->data.timestamp_ms;
     imu->data.mag_valid = true;
     return SENSOR_OK;
 }

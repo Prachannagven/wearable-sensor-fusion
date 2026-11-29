@@ -1,30 +1,19 @@
 # Firmware architecture
 
-```text
-P1  Peripherals and sensors
-    timestamped IMU, pressure, PPG and GPS measurements
-                |
-P2  Signal processing
-    fast motion evidence and slower windowed features
-                |
-P3  Independent activity/direction and emergency classifiers
-                |
-P4  Scheduler, sensor coordination, SystemState, display and telemetry
-```
+`Src/main.c` initializes clock, I/O, timebase, console and sensors, then runs the cooperative foreground scheduler.
 
-P4 schedules every stage. Route each usable fast IMU update from P2 to the fall detector before batching slower activity features. The emergency FSM has independent timing and receives acknowledgment from the application. The GPS and heart-rate streams retain their own acquisition times. Keep sensor validity and age separate and handle tick rollover with unsigned subtraction.
+| Job | Period | Data flow |
+| --- | --- | --- |
+| IMU readiness | 5 ms | Burst-read when the 100 Hz MPU signals data-ready. Read the associated AK8963 shadow record. |
+| Fusion and fall FSM | Every fresh IMU sample | Calibrate, fuse attitude and update fast inertial fall evidence. |
+| PPG | 10 ms | Drain up to four FIFO samples in order. |
+| Pressure | 40 ms | Read a completed forced conversion and start the next one. |
+| GPS | Receiver nominally 1 Hz | USART2 ISR feeds a byte ring. The foreground parses NMEA. |
+| Motion features | 100 ms | Evaluate the trailing two-second window. |
+| Activity | 200 ms | Update movement and direction with validity-aware evidence. |
+| OLED | 400 ms | Render a snapshot and flush one 32-byte chunk per foreground pass. |
+| Telemetry | 200 ms | Queue one CSV snapshot on USART3. |
 
-Peripheral and sensor drivers can use CMSIS. Processing and classification may use standard C and the hardware-independent shared records. Classification may also use thresholds. No lower layer depends on the application. Integration converts private peripheral status to public sensor status at the driver boundary and keeps the latest status per stream. A busy or not-ready result is transient, and errors must be visible to the caller.
+SysTick increments the shared millisecond clock and drives the buzzer pattern. TIM2 provides microseconds. EXTI0 latches the button. ISRs move bytes and update small shared variables. Processing, parsing and formatting run in foreground code.
 
-## Mutable state
-
-| State or buffer | Owner and handoff |
-| --- | --- |
-| Bus and sensor handles | P1 drivers mutate the handles. P4 owns their lifetime and serializes foreground transactions. Interrupts use only the documented callback APIs. |
-| GPS DMA byte ring | USART2 DMA writes bytes and the GPS driver consumes them in the foreground. Foreground code reads the published GPS record. |
-| PPG sample FIFO and software ring | PPG driver owns copying and indexes. The app drains completed samples. Protect producer/consumer index changes if using DMA rather than foreground reads. |
-| Telemetry transmit buffer | Telemetry owns it until the DMA completion handler releases it. P4 passes a foreground snapshot into the serializer. |
-| Features and classifier history | Each P2 or P3 context has one writer and is passed by the application, with no shared global state between contexts. |
-| Published `SystemState_t` | P4 state manager owns publication. Keep access in one foreground context, or protect multi-field transfer with a bounded critical section or synchronized buffer handoff. A volatile qualifier alone does not make a copy atomic. |
-
-The firmware entry point is a polling bring-up application. It feeds the IMU and PPG filters from the existing drivers and reports their outputs through UART diagnostics. The managers, feature windows and classification modules are pending. [Integration contracts](INTEGRATION.md)
+The sensor manager owns acquisition and bus handles. The state manager owns processing and classifiers and publishes a by-value snapshot with freshness checks. Fall detection consumes the fast inertial stream and a short RMS envelope, independently of the activity window. The scheduler skips and counts missed releases. Bounded motion and altitude rings, the PPG FIFO and UART queues have explicit loss or freshness handling. A module absent at startup requires a reset after reconnecting. The target uses CMSIS and register drivers without HAL, LL or RTOS.

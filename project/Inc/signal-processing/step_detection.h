@@ -1,6 +1,16 @@
 #ifndef STEP_DETECTION_H
 #define STEP_DETECTION_H
+#include "app_types.h"
+#include "signal-processing/filters.h"
 
-/* Pending P2 step detection. Consume filtered motion and publish step count and cadence. */
+typedef struct {
+    Ema vertical, cadence;
+    float previous, trough;
+    uint32_t last_step_ms, last_sample_ms, count;
+    bool rising, have_step, have_sample;
+} StepDetector_t;
 
-#endif /* STEP_DETECTION_H */
+/* Update on a fresh gravity-removed vertical sample. Return true for a new step. */
+bool StepDetector_Update(StepDetector_t *s, float vertical_g, uint32_t now);
+float StepDetector_Cadence(const StepDetector_t *s, uint32_t now);
+#endif

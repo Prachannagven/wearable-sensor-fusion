@@ -1,6 +1,8 @@
 #ifndef DISPLAY_MANAGER_H
 #define DISPLAY_MANAGER_H
+#include "sensor-drivers/ssd1306.h"
 
-/* Pending P4 application screens using SystemState_t and the OLED driver. */
-
-#endif /* DISPLAY_MANAGER_H */
+/* Begin a new screen from a foreground snapshot. Service one chunk per call. */
+void DisplayManager_Render(OLED_Handle_t *oled, const SystemState_t *state);
+Sensor_Status_t DisplayManager_Service(OLED_Handle_t *oled);
+#endif

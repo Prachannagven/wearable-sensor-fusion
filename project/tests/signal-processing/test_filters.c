@@ -35,9 +35,9 @@ static void test_imu(void) {
     assert(!ImuFilter_Update(&filter, &sample, &output));
     sample.timestamp_ms += 12U;
     assert(ImuFilter_Update(&filter, &sample, &output));
-    assert(fabsf(output.accel_magnitude_g - 1.0f) < 0.001f);
+    assert(fabsf(output.accel_magnitude_g - 2.5f) < 0.001f);
     assert(fabsf(output.impact_magnitude_g - 2.8f) < 0.001f);
-    assert(fabsf(output.impact_magnitude_rate_g_s - 150.0f) < 0.01f);
+    assert(fabsf(output.impact_magnitude_rate_g_s - 250.0f) < 0.01f);
 
     sample.timestamp_ms += 100U;
     sample.valid = false;
@@ -82,7 +82,7 @@ static void test_bpm(void) {
     assert(filter.rejects == 0U && bpm == 72.0f);
     assert(!BpmFilter_Update(&filter, NAN, true, &bpm));
     assert(BpmFilter_Update(&filter, 73.0f, true, &bpm));
-    assert(bpm == 73.0f);
+    assert(fabsf(bpm - 72.25f) < 0.01f);
 }
 
 int main(void) {

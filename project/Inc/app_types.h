@@ -104,6 +104,8 @@ typedef struct {
     float roll_deg;              /**< Roll in degrees. */
     Quat4f_t attitude;          /**< Unit quaternion from sensor to reference frame, if quaternion_valid. */
     bool valid;                  /**< Pitch and roll are usable. */
+    float yaw_deg;               /**< Magnetic-frame yaw in degrees when yaw_valid. */
+    bool yaw_valid;              /**< Recent accepted magnetic correction supports yaw. */
     bool quaternion_valid;       /**< Quaternion is usable for this estimate. */
 } Orientation_t;
 
@@ -113,6 +115,12 @@ typedef struct {
     float dynamic_accel_g;       /**< Magnitude after gravity removal, in g. */
     float jerk_g_s;              /**< Magnitude of dynamic acceleration derivative, in g/s. */
     float angular_rate_dps;      /**< Angular velocity magnitude in degrees/s. */
+    float vertical_accel_g;    /**< Gravity-removed vertical sample, g. */
+    float accel_rms_g;         /**< Window RMS of dynamic acceleration, g. */
+    float gyro_rms_dps;        /**< Window angular-rate RMS, degrees/s. */
+    float pitch_mean_deg;      /**< Window average pitch, degrees. */
+    float roll_mean_deg;       /**< Window circular mean roll, degrees. */
+    float impact_peak_g;       /**< Highest dynamic magnitude in window, g. */
     float accel_variance_g2;     /**< Acceleration magnitude variance across the window, in g squared. */
     uint32_t step_count;         /**< Cumulative steps since application reset. */
     float cadence_spm;           /**< Recent cadence in steps/minute. */
@@ -146,6 +154,12 @@ typedef struct {
 
 typedef struct {
     uint32_t timestamp_ms;       /**< Time at which the application published this snapshot. */
+    Orientation_t orientation; /**< Latest fused attitude. */
+    Vec3f_t accel_g;             /**< Most recent raw sensor-frame acceleration, g. */
+    Vec3f_t gyro_dps;            /**< Most recent bias-corrected sensor-frame angular rate, degrees/s. */
+    uint32_t possible_falls, confirmed_falls, rejected_falls; /**< Event counts since boot. */
+    uint32_t missed_releases, motion_overruns, ppg_overflows; /**< Samples or job releases lost since boot. */
+    uint32_t uart_rx_errors, telemetry_drops; /**< UART receive faults and unsent rows since boot. */
     MotionFeatures_t motion;    /**< Latest features, with their own timestamps and validity. */
     HeartRate_t heart_rate;     /**< Latest heart rate and its window timestamp. */
     GPS_Data_t gps;             /**< Latest position and speed with their respective times. */

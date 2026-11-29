@@ -41,10 +41,6 @@ static void i2c_configure_pins_af(I2C_TypeDef *i2c) {
     (void)GPIO_InitPin(&sda);
 }
 
-/* Rough busy-wait (~1 us per unit at 168 MHz). Does not depend on SysTick. */
-static void i2c_delay_us(uint32_t us) {
-    for (volatile uint32_t i = 0U; i < (us * 40U); i++) { __NOP(); }
-}
 
 /* I2C "bus clear": if a slave was left mid-byte (typical after a debugger/MCU reset) it can hold SDA low
  * forever and the peripheral will report BUSY. Clock SCL up to 9 times until SDA is released, then issue a STOP.
@@ -63,41 +59,41 @@ static void i2c_bus_clear(I2C_TypeDef *i2c) {
     GPIO_PinCfg_t sda = {p.sda_port, p.sda_pin, GPIO_MODE_OUTPUT, GPIO_OTYPE_OD, GPIO_SPEED_FAST, GPIO_PULLUP, 0U, GPIO_EXTI_NONE};
     (void)GPIO_InitPin(&scl);
     (void)GPIO_InitPin(&sda);
-    i2c_delay_us(10U);
+    Delay_us(10U);
 
     for (uint8_t n = 0U; n < 9U && GPIO_ReadPin(p.sda_port, p.sda_pin) == GPIO_PIN_RESET; n++) {
         GPIO_WritePin(p.scl_port, p.scl_pin, GPIO_PIN_RESET);
-        i2c_delay_us(5U);
+        Delay_us(5U);
         GPIO_WritePin(p.scl_port, p.scl_pin, GPIO_PIN_SET);
-        i2c_delay_us(5U);
+        Delay_us(5U);
     }
 
     /* Manual STOP: SDA low -> SCL high -> SDA high */
     GPIO_WritePin(p.sda_port, p.sda_pin, GPIO_PIN_RESET);
-    i2c_delay_us(5U);
+    Delay_us(5U);
     GPIO_WritePin(p.scl_port, p.scl_pin, GPIO_PIN_SET);
-    i2c_delay_us(5U);
+    Delay_us(5U);
     GPIO_WritePin(p.sda_port, p.sda_pin, GPIO_PIN_SET);
-    i2c_delay_us(5U);
+    Delay_us(5U);
 }
 
-/* Timing values are identical to the original driver. */
+/* Derive bus timing from the live APB clock, including HSI fallback. */
 static void i2c_apply_timing(const I2C_Bus_t *bus) {
     I2C_TypeDef *i2c = bus->instance;
 
-    /* APB1 clock = 42 MHz */
-    const uint32_t pclk1_mhz = MCU_APB1_HZ / 1000000U;
+    const uint32_t pclk_hz = RCC_APB1Hz();
+    const uint32_t pclk1_mhz = pclk_hz / 1000000U;
     i2c->CR2 = pclk1_mhz;
 
     if (bus->clock_hz > 100000U) {
         /* Fast mode (400 kHz), duty cycle Tlow/Thigh = 2 (DUTY = 0): CCR = PCLK1 / (3 * f_scl) */
-        uint32_t ccr = MCU_APB1_HZ / (3U * bus->clock_hz);
+        uint32_t ccr = (pclk_hz + 3U * bus->clock_hz - 1U) / (3U * bus->clock_hz);
         if (ccr < 1U) ccr = 1U;
         i2c->CCR = I2C_CCR_FS | (ccr & I2C_CCR_CCR);
         i2c->TRISE = ((pclk1_mhz * 300U) / 1000U) + 1U; /* Max 300 ns rise time in FM */
     } else {
         /* Standard mode (100 kHz): CCR = PCLK1 / (2 * f_scl) */
-        uint32_t ccr = MCU_APB1_HZ / (2U * bus->clock_hz);
+        uint32_t ccr = (pclk_hz + 2U * bus->clock_hz - 1U) / (2U * bus->clock_hz);
         if (ccr < 4U) ccr = 4U;
         i2c->CCR = (ccr & I2C_CCR_CCR);
         i2c->TRISE = pclk1_mhz + 1U; /* Max 1000 ns rise time in SM */
@@ -127,11 +123,11 @@ static Drv_Status_t i2c_wait_sr1_flag(I2C_Bus_t *bus, uint32_t flag, uint32_t ti
     uint32_t start = GetTick_ms();
     while ((i2c->SR1 & flag) == 0U) {
         uint32_t sr1 = i2c->SR1;
-        if (sr1 & (I2C_SR1_AF | I2C_SR1_BERR | I2C_SR1_ARLO)) {
+        if (sr1 & (I2C_SR1_AF | I2C_SR1_BERR | I2C_SR1_ARLO | I2C_SR1_OVR)) {
             bus->err_sr1  = sr1;          /* diagnostics: what went wrong, and while waiting for what */
             bus->err_wait = flag;
             (void)i2c->SR2;
-            i2c->SR1 &= ~(I2C_SR1_AF | I2C_SR1_BERR | I2C_SR1_ARLO);
+            i2c->SR1 &= ~(I2C_SR1_AF | I2C_SR1_BERR | I2C_SR1_ARLO | I2C_SR1_OVR);
             return DRV_ERR;
         }
         if ((GetTick_ms() - start) > timeout_ms) {
@@ -191,7 +187,8 @@ static inline void i2c_clear_addr(I2C_TypeDef *i2c) {
  * ========================================================================== */
 
 Drv_Status_t I2C_Bus_Init(I2C_Bus_t *bus, const I2C_BusCfg_t *cfg) {
-    if (bus == NULL || cfg == NULL || cfg->instance == NULL) return DRV_PARAM;
+    if (bus == NULL || cfg == NULL || (cfg->instance != I2C2 && cfg->instance != I2C3) ||
+        cfg->clock_hz > 400000U || (cfg->clock_hz != 0U && cfg->clock_hz < 10000U)) return DRV_PARAM;
 
     /* Idempotent: a second init of an already-running bus (e.g. MPU and BMP280 both calling it for I2C2)
      * must not SWRST the peripheral in the middle of a session. */
@@ -212,7 +209,7 @@ Drv_Status_t I2C_Bus_Init(I2C_Bus_t *bus, const I2C_BusCfg_t *cfg) {
 
 Drv_Status_t I2C_MemWrite_Blocking(I2C_Bus_t *bus, uint16_t dev_addr_8bit, uint8_t reg_addr,
                                    const uint8_t *data, uint16_t len) {
-    if (bus == NULL || bus->instance == NULL) return DRV_PARAM;
+    if (bus == NULL || bus->instance == NULL || dev_addr_8bit > 0xFEU || (len != 0U && data == NULL)) return DRV_PARAM;
     if (bus->busy) return DRV_BUSY;
 
     I2C_TypeDef *i2c = bus->instance;
@@ -241,6 +238,71 @@ Drv_Status_t I2C_MemWrite_Blocking(I2C_Bus_t *bus, uint16_t dev_addr_8bit, uint8
     return DRV_OK;
 }
 
+static Drv_Status_t i2c_receive(I2C_Bus_t *bus, uint16_t dev_addr_8bit,
+                               uint8_t *data, uint16_t len) {
+    I2C_TypeDef *i2c = bus->instance;
+    const uint32_t to = bus->timeout_ms;
+    /* START or repeated START, then the receiver sequence for this length. */
+    i2c->CR1 &= ~I2C_CR1_POS;
+    i2c->CR1 |= I2C_CR1_ACK;
+    Drv_Status_t st = i2c_start_addr(bus, (uint8_t)(dev_addr_8bit | 0x01U), to);
+    if (st != DRV_OK) return i2c_abort(bus, st);
+
+    if (len == 1U) {
+        /* RM0090 N=1: NACK the only byte -> clear ACK before clearing ADDR, STOP right after */
+        const uint32_t irq = __get_PRIMASK();
+        __disable_irq();
+        i2c->CR1 &= ~I2C_CR1_ACK;
+        i2c_clear_addr(i2c);
+        i2c->CR1 |= I2C_CR1_STOP;
+        __set_PRIMASK(irq);
+        st = i2c_wait_sr1_flag(bus, I2C_SR1_RXNE, to);
+        if (st != DRV_OK) return i2c_abort(bus, st);
+        data[0] = (uint8_t)i2c->DR;
+
+    } else if (len == 2U) {
+        i2c->CR1 |= I2C_CR1_POS;
+        const uint32_t irq = __get_PRIMASK();
+        __disable_irq();
+        i2c_clear_addr(i2c);
+        i2c->CR1 &= ~I2C_CR1_ACK;
+        __set_PRIMASK(irq);
+        st = i2c_wait_sr1_flag(bus, I2C_SR1_BTF, to);
+        if (st != DRV_OK) return i2c_abort(bus, st);
+        i2c->CR1 |= I2C_CR1_STOP;
+        data[0] = (uint8_t)i2c->DR;
+        data[1] = (uint8_t)i2c->DR;
+    } else {
+        /* RM0090 N>2 */
+        i2c_clear_addr(i2c);
+        uint16_t i = 0U;
+
+        /* Bytes 0 .. N-4: plain RXNE reads with ACK enabled */
+        while ((uint16_t)(len - i) > 3U) {
+            st = i2c_wait_sr1_flag(bus, I2C_SR1_RXNE, to);
+            if (st != DRV_OK) return i2c_abort(bus, st);
+            data[i++] = (uint8_t)i2c->DR;
+        }
+
+        /* Three bytes left. Wait for BTF: third-from-last is in DR, second-from-last in the shift register,
+         * and SCL is stretched -> it is now safe to clear ACK so the LAST byte gets NACKed. */
+        st = i2c_wait_sr1_flag(bus, I2C_SR1_BTF, to);
+        if (st != DRV_OK) return i2c_abort(bus, st);
+        i2c->CR1 &= ~I2C_CR1_ACK;
+        data[i++] = (uint8_t)i2c->DR;
+        st = i2c_wait_sr1_flag(bus, I2C_SR1_BTF, to);
+        if (st != DRV_OK) return i2c_abort(bus, st);
+        i2c->CR1 |= I2C_CR1_STOP;
+        data[i++] = (uint8_t)i2c->DR;
+        data[i] = (uint8_t)i2c->DR;
+    }
+
+    /* Restore defaults for the next transfer */
+    i2c->CR1 &= ~I2C_CR1_POS;
+    i2c->CR1 |= I2C_CR1_ACK;
+    return DRV_OK;
+}
+
 Drv_Status_t I2C_MemRead_Blocking(I2C_Bus_t *bus, uint16_t dev_addr_8bit, uint8_t reg_addr,
                                   uint8_t *data, uint16_t len) {
     if (bus == NULL || bus->instance == NULL || data == NULL || len == 0U) return DRV_PARAM;
@@ -264,65 +326,32 @@ Drv_Status_t I2C_MemRead_Blocking(I2C_Bus_t *bus, uint16_t dev_addr_8bit, uint8_
     st = i2c_wait_sr1_flag(bus, I2C_SR1_BTF, to);
     if (st != DRV_OK) return i2c_abort(bus, st);
 
-    /* ---- Phase 2: repeated START + read ---- */
-    i2c->CR1 &= ~I2C_CR1_POS;
-    i2c->CR1 |= I2C_CR1_ACK;
-    st = i2c_start_addr(bus, (uint8_t)(dev_addr_8bit | 0x01U), to);
-    if (st != DRV_OK) return i2c_abort(bus, st);
+    return i2c_receive(bus, dev_addr_8bit, data, len);
+}
 
-    if (len == 1U) {
-        /* RM0090 N=1: NACK the only byte -> clear ACK before clearing ADDR, STOP right after */
-        i2c->CR1 &= ~I2C_CR1_ACK;
-        i2c_clear_addr(i2c);
-        i2c->CR1 |= I2C_CR1_STOP;
-        st = i2c_wait_sr1_flag(bus, I2C_SR1_RXNE, to);
-        if (st != DRV_OK) return i2c_abort(bus, st);
-        data[0] = (uint8_t)i2c->DR;
+Drv_Status_t I2C_Read7(I2C_Bus_t *bus, uint8_t address, uint8_t *data, uint16_t len) {
+    if (bus == NULL || bus->instance == NULL || address > 0x7FU || data == NULL || len == 0U)
+        return DRV_PARAM;
+    if (bus->busy) return DRV_BUSY;
+    const Drv_Status_t status = i2c_wait_not_busy(bus);
+    if (status != DRV_OK) return status;
+    return i2c_receive(bus, (uint16_t)address << 1, data, len);
+}
 
-    } else if (len == 2U) {
-        /* RM0090 N=2: POS=1 so ACK controls the NEXT byte; clear ACK, clear ADDR, wait BTF, STOP, read both */
-        i2c->CR1 &= ~I2C_CR1_ACK;
-        i2c->CR1 |= I2C_CR1_POS;
-        i2c_clear_addr(i2c);
-        st = i2c_wait_sr1_flag(bus, I2C_SR1_BTF, to);
-        if (st != DRV_OK) return i2c_abort(bus, st);
-        i2c->CR1 |= I2C_CR1_STOP;
-        data[0] = (uint8_t)i2c->DR;
-        data[1] = (uint8_t)i2c->DR;
+Drv_Status_t I2C_Write7(I2C_Bus_t *bus, uint8_t address, const uint8_t *data, uint16_t len) {
+    if (address > 0x7FU || data == NULL || len == 0U) return DRV_PARAM;
+    return I2C_MemWrite_Blocking(bus, (uint16_t)address << 1, data[0], data + 1, len - 1U);
+}
 
-    } else {
-        /* RM0090 N>2 */
-        i2c_clear_addr(i2c);
-        uint16_t i = 0U;
+Drv_Status_t I2C_MemRead7(I2C_Bus_t *bus, uint8_t address, uint8_t reg, uint8_t *data, uint16_t len) {
+    if (address > 0x7FU) return DRV_PARAM;
+    return I2C_MemRead_Blocking(bus, (uint16_t)address << 1, reg, data, len);
+}
 
-        /* Bytes 0 .. N-4: plain RXNE reads with ACK enabled */
-        while ((uint16_t)(len - i) > 3U) {
-            st = i2c_wait_sr1_flag(bus, I2C_SR1_RXNE, to);
-            if (st != DRV_OK) return i2c_abort(bus, st);
-            data[i++] = (uint8_t)i2c->DR;
-        }
-
-        /* Three bytes left. Wait for BTF: third-from-last is in DR, second-from-last in the shift register,
-         * and SCL is stretched -> it is now safe to clear ACK so the LAST byte gets NACKed. */
-        st = i2c_wait_sr1_flag(bus, I2C_SR1_BTF, to);
-        if (st != DRV_OK) return i2c_abort(bus, st);
-        i2c->CR1 &= ~I2C_CR1_ACK;
-        data[i++] = (uint8_t)i2c->DR;          /* N-2 */
-        i2c->CR1 |= I2C_CR1_STOP;
-
-        st = i2c_wait_sr1_flag(bus, I2C_SR1_RXNE, to);
-        if (st != DRV_OK) return i2c_abort(bus, st);
-        data[i++] = (uint8_t)i2c->DR;          /* N-1 */
-
-        st = i2c_wait_sr1_flag(bus, I2C_SR1_RXNE, to);
-        if (st != DRV_OK) return i2c_abort(bus, st);
-        data[i++] = (uint8_t)i2c->DR;          /* N   */
-    }
-
-    /* Restore defaults for the next transfer */
-    i2c->CR1 &= ~I2C_CR1_POS;
-    i2c->CR1 |= I2C_CR1_ACK;
-    return DRV_OK;
+Drv_Status_t I2C_MemWrite7(I2C_Bus_t *bus, uint8_t address, uint8_t reg,
+                          const uint8_t *data, uint16_t len) {
+    if (address > 0x7FU) return DRV_PARAM;
+    return I2C_MemWrite_Blocking(bus, (uint16_t)address << 1, reg, data, len);
 }
 
 Drv_Status_t I2C_MemRead_DMA_Start(I2C_Bus_t *bus, DMA_Stream_TypeDef *dma_rx_stream,
@@ -353,7 +382,7 @@ Drv_Status_t I2C_MemRead_DMA_Start(I2C_Bus_t *bus, DMA_Stream_TypeDef *dma_rx_st
 
     /* Configure DMA stream for peripheral-to-memory (unchanged) */
     dma_rx_stream->CR &= ~DMA_SxCR_EN;
-    while ((dma_rx_stream->CR & DMA_SxCR_EN) != 0U) {}
+    if ((dma_rx_stream->CR & DMA_SxCR_EN) != 0U) return i2c_abort(bus, DRV_BUSY);
     dma_rx_stream->PAR  = (uintptr_t)&i2c->DR;
     dma_rx_stream->M0AR = (uintptr_t)data;
     dma_rx_stream->NDTR = len;

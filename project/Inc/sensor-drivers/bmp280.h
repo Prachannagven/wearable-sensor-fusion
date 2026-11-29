@@ -99,6 +99,8 @@ Sensor_Status_t BMP280_SetMode(BMP280_Handle_t *dev, BMP280_Mode_t mode);
 
 Sensor_Status_t BMP280_TriggerForcedMeasurement(BMP280_Handle_t *dev);
 /* Acquires and publishes one compensated, timestamped measurement. */
+/* Acquire compensated pressure and temperature without legacy altitude. */
+Sensor_Status_t BMP280_ReadPressureTemperature(BMP280_Handle_t *dev);
 Sensor_Status_t BMP280_ReadSample(BMP280_Handle_t *dev);
 Sensor_Status_t BMP280_ReadRaw_Blocking(BMP280_Handle_t *dev);
 Sensor_Status_t BMP280_ReadRaw_DMA_Start(BMP280_Handle_t *dev, DMA_Stream_TypeDef *dma_rx_stream, uint32_t dma_channel);

@@ -23,7 +23,7 @@ void PpgFilter_Init(PpgFilter_t *filter, float sample_rate_hz);
 PpgFilterOutput_t PpgFilter_Update(PpgFilter_t *filter, const PPG_Data_t *sample, bool contact);
 
 typedef struct {
-    Median5 median;
+    Ema average;
     float last_bpm;
     uint8_t rejects;
 } BpmFilter_t;

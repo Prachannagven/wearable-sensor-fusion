@@ -16,6 +16,7 @@ void GPIO_EnablePortClock(GPIO_TypeDef *port) {
     else if (port == GPIOF) RCC->AHB1ENR |= RCC_AHB1ENR_GPIOFEN;
     else if (port == GPIOG) RCC->AHB1ENR |= RCC_AHB1ENR_GPIOGEN;
     else if (port == GPIOH) RCC->AHB1ENR |= RCC_AHB1ENR_GPIOHEN;
+    (void)RCC->AHB1ENR;
 }
 
 static uint8_t gpio_port_to_exti_src(GPIO_TypeDef *port) {
@@ -31,7 +32,7 @@ static uint8_t gpio_port_to_exti_src(GPIO_TypeDef *port) {
 }
 
 Drv_Status_t GPIO_InitPin(const GPIO_PinCfg_t *cfg) {
-    if (cfg == NULL || cfg->port == NULL || cfg->pin == 0U) return DRV_PARAM;
+    if (cfg == NULL || cfg->port == NULL || (cfg->pin == 0U || (cfg->pin & (cfg->pin - 1U)) != 0U)) return DRV_PARAM;
 
     GPIO_EnablePortClock(cfg->port);
     uint8_t idx = gpio_pin_to_idx(cfg->pin);
@@ -74,6 +75,7 @@ Drv_Status_t GPIO_InitPin(const GPIO_PinCfg_t *cfg) {
         } else {
             EXTI->FTSR &= ~line_mask;
         }
+        EXTI->PR = line_mask;
         EXTI->IMR |= line_mask;
     }
 

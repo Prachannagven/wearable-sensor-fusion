@@ -4,71 +4,7 @@
 #include <stddef.h>
 
 
-/* ============================================================
-   1. CONFIGURATION AND THRESHOLDS
-
-   These are initial experimental values.
-   Tune them using actual sensor readings.
-
-   accel_rms_g  : Dynamic acceleration RMS in g (gravity removed)
-   impact_peak_g: Peak dynamic acceleration in g
-   cadence_spm  : Steps per minute
-   altitude_rate_mps: Positive = ascending, negative = descending
-   direction_score: Normalized value from -1 to +1
-   ============================================================ */
-
-
-/* ---------- STILLNESS THRESHOLDS ---------- */
-
-static const float STILL_ACCEL_ENTER = 0.08f;
-static const float STILL_ACCEL_EXIT  = 0.12f;
-
-static const float STILL_CADENCE_ENTER = 8.0f;
-static const float STILL_CADENCE_EXIT  = 15.0f;
-
-
-/* ---------- WALKING THRESHOLDS ---------- */
-
-static const float WALK_CADENCE_ENTER = 35.0f;
-static const float WALK_CADENCE_EXIT  = 25.0f;
-
-static const float GAIT_ACCEL_MIN = 0.04f;
-
-
-/* ---------- RUNNING THRESHOLDS ---------- */
-
-static const float RUN_CADENCE_ENTER = 120.0f;
-static const float RUN_CADENCE_EXIT  = 105.0f;
-
-static const float RUN_IMPACT_ENTER = 0.45f;
-static const float RUN_IMPACT_EXIT  = 0.35f;
-
-
-/* ---------- ALTITUDE THRESHOLDS ---------- */
-
-static const float LEVEL_ALTITUDE_MAX  = 0.05f;
-static const float LEVEL_ALTITUDE_EXIT = 0.08f;
-
-static const float STAIR_ALTITUDE_ENTER = 0.12f;
-static const float STAIR_ALTITUDE_EXIT  = 0.07f;
-
-
-/* ---------- DIRECTION THRESHOLDS ---------- */
-
-static const float DIR_ENTER_THRESHOLD = 0.35f;
-static const float DIR_EXIT_THRESHOLD  = 0.20f;
-
-
-/* ---------- DWELL TIMES ---------- */
-
-static const uint32_t ACTIVITY_DWELL_MS = 1000;
-static const uint32_t UNKNOWN_DWELL_MS = 800;
-
-static const uint32_t DIRECTION_DWELL_MS = 500;
-
-static const uint32_t INVALID_TIMEOUT_MS = 1000;
-
-
+#include "thresholds.h"
 /* ============================================================
    2. HELPER FUNCTIONS
    ============================================================ */
@@ -205,7 +141,7 @@ static Activity_State_t classify_activity(
         still_cadence_limit = STILL_CADENCE_ENTER;
     }
 
-    if (accel <= still_accel_limit &&
+    if (!f->stillness_blocked && accel <= still_accel_limit &&
         cadence <= still_cadence_limit)
     {
         return ACT_STANDING_STILL;
@@ -264,7 +200,7 @@ static Activity_State_t classify_activity(
        Altitude distinguishes stairs from walking when available.
        ------------------------------------------------ */
 
-    if (!f->altitude_valid || !isfinite(altitude))
+    if (!f->altitude_valid || !isfinite(altitude) || f->stair_evidence_failed)
         return ACT_WALKING;
 
 

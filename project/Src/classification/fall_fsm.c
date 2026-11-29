@@ -4,79 +4,7 @@
 #include <stddef.h>
 
 
-/* ============================================================
-   1. THRESHOLDS AND CONFIGURATION
-
-   All thresholds are initial estimates.
-   Tune using sensor readings and controlled experiments.
-
-   accel_mag_g       : Total acceleration magnitude (g)
-   jerk_g_per_s      : Rate of change of acceleration (g/s)
-   gyro_mag_dps      : Angular velocity magnitude (degrees/s)
-   tilt_change_deg   : Change in body orientation (degrees)
-   motion_rms_g      : Dynamic acceleration RMS (g)
-   altitude_m        : Estimated altitude (m)
-   pulse_bpm         : Heart rate (BPM)
-   ============================================================ */
-
-
-/* ---------- IMPACT DETECTION ---------- */
-
-static const float IMPACT_CANDIDATE_G = 2.2f;
-static const float VERIFY_IMPACT_PEAK_G = 1.8f;
-
-
-/* ---------- FREEFALL DETECTION ---------- */
-
-static const float FREEFALL_ACCEL_MAX_G = 0.55f;
-static const uint32_t FREEFALL_MIN_DWELL_MS = 80;
-
-
-/* ---------- JERK DETECTION ---------- */
-
-static const float JERK_CANDIDATE_G_PER_S = 12.0f;
-
-
-/* ---------- ROTATION AND TILT ---------- */
-
-static const float GYRO_CORROBORATION_DPS = 180.0f;
-static const float TILT_CHANGE_THRESHOLD_DEG = 45.0f;
-
-
-/* ---------- POST-EVENT MOTION ---------- */
-
-static const float MOTION_CORROBORATION_RMS_G = 0.30f;
-
-static const float STILLNESS_ENTER_RMS_G = 0.06f;
-static const float STILLNESS_EXIT_RMS_G = 0.12f;
-
-
-/* ---------- TIMING ---------- */
-
-static const uint32_t IMPACT_VERIFY_WINDOW_MS = 1200;
-
-static const uint32_t POST_IMPACT_STILLNESS_MS = 2500;
-
-static const uint32_t INACTIVITY_TIMEOUT_MS = 8000;
-
-static const uint32_t MOTION_RESUME_DWELL_MS = 500;
-
-
-/* ---------- BMP280 SUPPORT ---------- */
-
-static const float ALTITUDE_CHANGE_SUPPORT_M = 0.50f;
-
-
-/* ---------- MAX30102 SUPPORT ---------- */
-
-static const float PULSE_MIN_BPM = 40.0f;
-static const float PULSE_MAX_BPM = 200.0f;
-
-static const float PULSE_CHANGE_SUPPORT_BPM = 25.0f;
-
-static const float PULSE_BASELINE_ALPHA = 0.02f;
-
-
+#include "thresholds.h"
 /* ============================================================
    2. HELPER FUNCTIONS
    ============================================================ */
@@ -97,6 +25,10 @@ static void enter_state(
     Fall_State_t new_state,
     uint32_t now_ms)
 {
+    if (new_state == FALL_STATE_IMPACT_VERIFY) ++fsm->possible_count;
+    if (new_state == FALL_STATE_ALERT_ACTIVE) ++fsm->confirmed_count;
+    if (new_state == FALL_STATE_MONITORING && fsm->current_state != FALL_STATE_ALERT_ACTIVE)
+        ++fsm->rejected_count;
     fsm->current_state = new_state;
     fsm->state_enter_ms = now_ms;
 }
@@ -123,6 +55,7 @@ void FallFSM_Init(FallFSM_t *fsm)
 
     fsm->current_state = FALL_STATE_MONITORING;
 
+    fsm->possible_count = fsm->confirmed_count = fsm->rejected_count = 0U;
     fsm->state_enter_ms = 0;
 
     fsm->event_timestamp_ms = 0;
@@ -333,7 +266,11 @@ static bool detect_impact_candidate(
 
     /* Any candidate initiates verification */
 
-    if (high_impact || high_jerk || freefall)
+    const bool rapid_tilt = f->gyro_valid && isfinite(f->gyro_mag_dps) &&
+                           f->gyro_mag_dps >= GYRO_CORROBORATION_DPS &&
+                           f->tilt_valid && isfinite(f->tilt_change_deg) &&
+                           abs_float(f->tilt_change_deg) >= TILT_CHANGE_THRESHOLD_DEG;
+    if (high_impact || high_jerk || freefall || rapid_tilt)
     {
         fsm->candidate_was_high_impact = high_impact;
 

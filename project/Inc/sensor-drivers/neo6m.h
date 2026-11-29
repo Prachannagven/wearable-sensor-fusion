@@ -48,6 +48,7 @@ typedef struct {
     bool              speed_valid;
     uint32_t          sentences_parsed;
     uint32_t          checksum_errors;
+    uint32_t rx_loss_seen, last_sentence_ms;
 } GPS_Handle_t;
 
 Sensor_Status_t GPS_Init(GPS_Handle_t *gps, UART_Port_t *uart, DMA_Stream_TypeDef *dma_rx_stream, uint32_t dma_channel);

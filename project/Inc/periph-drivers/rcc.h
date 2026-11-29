@@ -24,12 +24,14 @@ typedef enum {
     DRV_PARAM   = -4
 } Drv_Status_t;
 
-/* Clock & SysTick Timing (bare-metal) */
+/* Startup clock choices. PLL choices select 168 MHz with APB1/4 and APB2/2. */
+typedef enum { RCC_CLOCK_HSI, RCC_CLOCK_HSE, RCC_CLOCK_PLL_HSE, RCC_CLOCK_PLL_HSI } RCC_ClockSource_t;
+Drv_Status_t RCC_InitClock(RCC_ClockSource_t source);
 Drv_Status_t SystemClock_168MHz_Init(void);
-void         SysTick_1ms_Init(void);
-void         SysTick_1ms_Handler(void);
-uint32_t     GetTick_ms(void);
-void         Delay_ms(uint32_t ms);
+uint32_t RCC_AHBHz(void);
+uint32_t RCC_APB1Hz(void);
+uint32_t RCC_APB2Hz(void);
+#include "periph-drivers/timer.h"
 
 #ifdef __cplusplus
 }

@@ -21,7 +21,7 @@ static void uart_configure_pins(USART_TypeDef *usart) {
 }
 
 Drv_Status_t UART_Port_Init(UART_Port_t *u, const UART_PortCfg_t *cfg) {
-    if (u == NULL || cfg == NULL || cfg->instance == NULL || cfg->baudrate == 0U) return DRV_PARAM;
+    if (u == NULL || cfg == NULL || (cfg->instance != USART2 && cfg->instance != USART3) || cfg->baudrate == 0U) return DRV_PARAM;
 
     memset(u, 0, sizeof(UART_Port_t));
     u->instance   = cfg->instance;
@@ -29,11 +29,12 @@ Drv_Status_t UART_Port_Init(UART_Port_t *u, const UART_PortCfg_t *cfg) {
 
     uart_configure_pins(u->instance);
 
+    (void)RCC->APB1ENR;
     USART_TypeDef *usart = u->instance;
     usart->CR1 = 0U;
 
     /* BRR = (pclk_hz + baudrate / 2) / baudrate for 16x oversampling */
-    uint32_t pclk = (cfg->pclk_hz > 0U) ? cfg->pclk_hz : MCU_APB1_HZ;
+    uint32_t pclk = (cfg->pclk_hz > 0U) ? cfg->pclk_hz : RCC_APB1Hz();
     usart->BRR = (pclk + (cfg->baudrate / 2U)) / cfg->baudrate;
 
     usart->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
@@ -72,7 +73,7 @@ Drv_Status_t UART_Send_DMA_Start(UART_Port_t *u, DMA_Stream_TypeDef *dma_tx_stre
 
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA1EN;
     dma_tx_stream->CR &= ~DMA_SxCR_EN;
-    while ((dma_tx_stream->CR & DMA_SxCR_EN) != 0U) {}
+    if ((dma_tx_stream->CR & DMA_SxCR_EN) != 0U) return DRV_BUSY;
 
     dma_tx_stream->PAR  = (uintptr_t)&u->instance->DR;
     dma_tx_stream->M0AR = (uintptr_t)data;
@@ -100,7 +101,7 @@ Drv_Status_t UART_StartCircularDMA_RX(UART_Port_t *u, DMA_Stream_TypeDef *dma_rx
 
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA1EN;
     dma_rx_stream->CR &= ~DMA_SxCR_EN;
-    while ((dma_rx_stream->CR & DMA_SxCR_EN) != 0U) {}
+    if ((dma_rx_stream->CR & DMA_SxCR_EN) != 0U) return DRV_BUSY;
 
     u->dma_rx_buf  = rx_buf;
     u->dma_rx_size = rx_size;
@@ -138,4 +139,60 @@ void UART_RecoverErrors(UART_Port_t *u) {
         (void)u->instance->SR;
         (void)u->instance->DR;
     }
+}
+
+void UART_EnableRxIRQ(UART_Port_t *u) {
+    u->instance->CR1 |= USART_CR1_RXNEIE;
+}
+
+void UART_ServiceIRQ(UART_Port_t *u) {
+    USART_TypeDef *const s = u->instance;
+    const uint32_t status = s->SR;
+    const uint32_t errors = status & (USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE);
+    if ((status & USART_SR_RXNE) != 0U || errors != 0U) {
+        const uint8_t value = (uint8_t)s->DR;
+        const uint16_t next = (u->rx_write + 1U) % UART_RX_CAPACITY;
+        if (errors != 0U) ++u->rx_errors;
+        else if (next == u->rx_read) ++u->rx_dropped;
+        else {
+            u->rx_ring[u->rx_write] = value;
+            __DMB();
+            u->rx_write = next;
+        }
+    }
+    if ((s->CR1 & USART_CR1_TXEIE) != 0U && (status & USART_SR_TXE) != 0U) {
+        if (u->tx_read == u->tx_write) s->CR1 &= ~USART_CR1_TXEIE;
+        else {
+            s->DR = u->tx_ring[u->tx_read];
+            u->tx_read = (u->tx_read + 1U) % UART_TX_CAPACITY;
+        }
+    }
+}
+
+bool UART_ReadByte(UART_Port_t *u, uint8_t *byte) {
+    if (u->rx_read == u->rx_write) return false;
+    __DMB();
+    *byte = u->rx_ring[u->rx_read];
+    __DMB();
+    u->rx_read = (u->rx_read + 1U) % UART_RX_CAPACITY;
+    return true;
+}
+
+Drv_Status_t UART_QueueTx(UART_Port_t *u, const uint8_t *data, uint16_t len) {
+    if (u == NULL || u->instance == NULL || data == NULL || len == 0U ||
+        len >= UART_TX_CAPACITY) return DRV_PARAM;
+    uint16_t pos = u->tx_write;
+    const unsigned space = (u->tx_read + UART_TX_CAPACITY - pos - 1U) % UART_TX_CAPACITY;
+    if (u->tx_busy || len > space) return DRV_BUSY;
+    for (uint16_t i = 0; i < len; ++i) {
+        u->tx_ring[pos] = data[i];
+        pos = (pos + 1U) % UART_TX_CAPACITY;
+    }
+    __DMB();
+    const uint32_t irq = __get_PRIMASK();
+    __disable_irq();
+    u->tx_write = pos;
+    u->instance->CR1 |= USART_CR1_TXEIE;
+    __set_PRIMASK(irq);
+    return DRV_OK;
 }

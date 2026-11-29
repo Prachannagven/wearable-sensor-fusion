@@ -1,263 +1,193 @@
+#include "app_config.h"
+#include "app/scheduler.h"
 #include "board_config.h"
-#include "periph-drivers/rcc.h"
 #include "periph-drivers/gpio.h"
-#include "periph-drivers/i2c.h"
-#include "periph-drivers/spi.h"
-#include "periph-drivers/uart.h"
-#include "sensor-drivers/mpu9250.h"
-#include "sensor-drivers/bmp280.h"
-#include "sensor-drivers/max30100.h"
-#include "sensor-drivers/neo6m.h"
-#include "sensor-drivers/ssd1306.h"
-#include "signal-processing/imu_filter.h"
-#include "signal-processing/ppg_filter.h"
+
+volatile Drv_Status_t g_clock_status;
+
+#if APP_MODE == APP_MODE_BLINKY
+
+void SysTick_Handler(void) { SysTick_1ms_Handler(); }
+
+int main(void) {
+    g_clock_status = SystemClock_168MHz_Init();
+    SysTick_1ms_Init();
+    const GPIO_PinCfg_t led = {GPIOD, BOARD_LED_GREEN, GPIO_MODE_OUTPUT,
+        GPIO_OTYPE_PP, GPIO_SPEED_LOW, GPIO_NOPULL, 0U, GPIO_EXTI_NONE};
+    (void)GPIO_InitPin(&led);
+    ScheduledTask_t blink;
+    Scheduler_Init(&blink, GetTick_ms(), 500U);
+    for (;;) {
+        if (Scheduler_Due(&blink, GetTick_ms())) GPIO_TogglePin(GPIOD, BOARD_LED_GREEN);
+        __WFI();
+    }
+}
+
+#else
+
 #include "app/alert_io.h"
+#include "app/display_manager.h"
+#include "app/sensor_manager.h"
 #include "app/telemetry.h"
-
+#include "thresholds.h"
 #include <stdio.h>
+#include <string.h>
 
-static I2C_Bus_t     g_i2c2;     /* HW-611 (BMP280) */
-static I2C_Bus_t     g_i2c3;     /* MAX30100 / MAX30102 + OLED */
-static SPI_Bus_t     g_spi2;     /* MPU-9250 */
-static UART_Port_t   g_uart2;    /* GY-GPS6MV2 (9600 baud) */
-static UART_Port_t   g_uart3;    /* Laptop debug/telemetry console (115200 baud) */
-
-static MPU9250_Handle_t g_mpu;
-static BMP280_Handle_t  g_bmp;
-static MAX3010X_Handle_t g_max;
-static GPS_Handle_t     g_gps;
-static OLED_Handle_t    g_oled;
-static AlertIO_Handle_t g_io;
-static Telemetry_Handle_t g_telem;
-static ImuFilter_t g_imu_filter;
-static PpgFilter_t g_ppg_filter;
-
-#define IMU_POLL_MS        2U
-#define PPG_POLL_MS       10U
-#define PPG_SAMPLE_HZ    100.0f
-#define PPG_DRAIN_LIMIT    8U
-#define FILTER_FRESH_MS  100U
-
-/* Discovery onboard LEDs: PD12=Green, PD13=Orange, PD14=Red, PD15=Blue */
-#define LED_GREEN_PIN  (1U << 12)
-#define LED_RED_PIN    (1U << 14)
-#define BUZZER_PIN     (1U << 8)   /* PE8 */
-#define BTN_USER_PIN   (1U << 0)   /* PA0 */
+static SensorManager_t sensors;
+static StateManager_t state;
+static AlertIO_Handle_t alert;
+static UART_Port_t console;
+static bool console_ready;
 
 void SysTick_Handler(void) {
     SysTick_1ms_Handler();
-    AlertIO_Tick_1ms(&g_io);
+    AlertIO_Tick_1ms(&alert);
 }
-
-void USART2_IRQHandler(void) {
-    GPS_UART_IdleCallback(&g_gps);
-}
-
-/* DMA1 Stream 6 = USART2_TX, Stream 5 = USART2_RX, Stream 3 = USART3_TX */
-void DMA1_Stream3_IRQHandler(void) {
-    if ((DMA1->LISR & DMA_LISR_TCIF3) != 0U) {
-        DMA1->LIFCR = DMA_LIFCR_CTCIF3;
-        Telemetry_TxCpltCallback(&g_telem);
-    }
-}
-
+void USART2_IRQHandler(void) { UART_ServiceIRQ(&sensors.gps_uart); }
+void USART3_IRQHandler(void) { UART_ServiceIRQ(&console); }
 void EXTI0_IRQHandler(void) {
-    if ((EXTI->PR & BTN_USER_PIN) != 0U) {
-        EXTI->PR = BTN_USER_PIN;
-        Button_EXTI_Callback(&g_io, GetTick_ms());
+    if ((EXTI->PR & BOARD_BUTTON) != 0U) {
+        EXTI->PR = BOARD_BUTTON;
+        Button_EXTI_Callback(&alert, GetTick_ms());
     }
 }
 
-static void discovery_board_io_init(void) {
-    GPIO_PinCfg_t led_g = {GPIOD, LED_GREEN_PIN, GPIO_MODE_OUTPUT, GPIO_OTYPE_PP, GPIO_SPEED_LOW, GPIO_NOPULL, 0U, GPIO_EXTI_NONE};
-    GPIO_PinCfg_t led_r = {GPIOD, LED_RED_PIN,   GPIO_MODE_OUTPUT, GPIO_OTYPE_PP, GPIO_SPEED_LOW, GPIO_NOPULL, 0U, GPIO_EXTI_NONE};
-    GPIO_PinCfg_t buz   = {GPIOE, BUZZER_PIN,    GPIO_MODE_OUTPUT, GPIO_OTYPE_PP, GPIO_SPEED_LOW, GPIO_NOPULL, 0U, GPIO_EXTI_NONE};
-    GPIO_PinCfg_t btn   = {GPIOA, BTN_USER_PIN,  GPIO_MODE_INPUT,  GPIO_OTYPE_PP, GPIO_SPEED_LOW, GPIO_NOPULL, 0U, GPIO_EXTI_RISING};
-    (void)GPIO_InitPin(&led_g);
-    (void)GPIO_InitPin(&led_r);
-    (void)GPIO_InitPin(&buz);
-    (void)GPIO_InitPin(&btn);
+static void board_io_init(void) {
+    GPIO_PinCfg_t pin = {GPIOD, BOARD_LED_GREEN, GPIO_MODE_OUTPUT,
+        GPIO_OTYPE_PP, GPIO_SPEED_LOW, GPIO_NOPULL, 0U, GPIO_EXTI_NONE};
+    (void)GPIO_InitPin(&pin);
+    pin.pin = BOARD_LED_RED;
+    (void)GPIO_InitPin(&pin);
+    pin.port = GPIOE;
+    pin.pin = BOARD_BUZZER;
+    (void)GPIO_InitPin(&pin);
+    pin = (GPIO_PinCfg_t){GPIOA, BOARD_BUTTON, GPIO_MODE_INPUT, GPIO_OTYPE_PP,
+                         GPIO_SPEED_LOW, GPIO_NOPULL, 0U, GPIO_EXTI_RISING};
+    (void)GPIO_InitPin(&pin);
+    AlertIO_Init(&alert, GPIOE, BOARD_BUZZER, GPIOA, BOARD_BUTTON);
     NVIC_EnableIRQ(EXTI0_IRQn);
-    AlertIO_Init(&g_io, GPIOE, BUZZER_PIN, GPIOA, BTN_USER_PIN);
 }
 
-static void log_line(const char *msg) {
-    (void)UART_SendString_Blocking(&g_uart3, msg);
+static void console_write(const char *buffer, int length, size_t capacity) {
+    if (!console_ready || length <= 0 || (size_t)length >= capacity ||
+        UART_QueueTx(&console, (const uint8_t *)buffer, (uint16_t)length) != DRV_OK)
+        ++state.state.telemetry_drops;
 }
+
+#if APP_MODE == APP_MODE_SENSOR_TEST
+static void report_sensors(void) {
+    char line[240];
+    const int n = snprintf(line, sizeof(line),
+        "clock=%d MPU=%02X/%d AK=%02X/%d BMP=%02X/%d MAX=%02X/%d OLED=%d GPS=%d NMEA=%lu bad=%lu imu=%lu bmp=%lu ppg=%lu\r\n",
+        (int)g_clock_status, (unsigned)g_sensor_debug.mpu_id, (int)g_sensor_debug.mpu,
+        (unsigned)g_sensor_debug.mag_id, (int)g_sensor_debug.mag,
+        (unsigned)g_sensor_debug.bmp_id, (int)g_sensor_debug.bmp,
+        (unsigned)g_sensor_debug.max_id, (int)g_sensor_debug.max,
+        (int)g_sensor_debug.oled, (int)state.state.gps_status,
+        (unsigned long)g_sensor_debug.gps_sentences, (unsigned long)g_sensor_debug.gps_checksum_errors,
+        (unsigned long)g_sensor_debug.imu_samples, (unsigned long)g_sensor_debug.baro_samples,
+        (unsigned long)g_sensor_debug.ppg_samples);
+    console_write(line, n, sizeof(line));
+}
+#else
+static bool take_acknowledgment(void) {
+    const uint32_t irq = __get_PRIMASK();
+    __disable_irq();
+    bool acknowledge = Button_IsDismissPressed(&alert);
+    Button_ClearDismissFlag(&alert);
+    __set_PRIMASK(irq);
+    uint8_t byte;
+    for (unsigned i = 0; i < 16U && UART_ReadByte(&console, &byte); ++i)
+        if (byte == 'd' || byte == 'D') acknowledge = true;
+    return acknowledge;
+}
+
+static void update_alarm(void) {
+    static bool was_active;
+    const bool active = state.fall.current_state == FALL_STATE_ALERT_ACTIVE;
+    if (active != was_active) {
+        const uint32_t irq = __get_PRIMASK();
+        __disable_irq();
+        Buzzer_BeepPattern(&alert, active ? BUZZER_PATTERN_FALL_ALARM : BUZZER_PATTERN_OFF);
+        __set_PRIMASK(irq);
+        GPIO_WritePin(GPIOD, BOARD_LED_RED, active ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        was_active = active;
+    }
+}
+#endif
 
 int main(void) {
-    static char report[384];
-
-    (void)SystemClock_168MHz_Init();
+    g_clock_status = SystemClock_168MHz_Init();
+    board_io_init();
     SysTick_1ms_Init();
-    discovery_board_io_init();
-
-    UART_PortCfg_t u3_cfg = {BOARD_CONSOLE_UART, 115200U, MCU_APB1_HZ, 100U};
-    (void)UART_Port_Init(&g_uart3, &u3_cfg);
-    (void)Telemetry_Init(&g_telem, &g_uart3, DMA1_Stream3, 4U, TELEM_MODE_CSV);
-
-    log_line("\r\n=== STM32F407 Bare-Metal Wearable Bring-Up ===\r\n");
-
-    I2C_BusCfg_t i2c2_cfg = {BOARD_BAROMETER_I2C, 400000U, 50U};
-    I2C_BusCfg_t i2c3_cfg = {BOARD_PPG_DISPLAY_I2C, 400000U, 50U};
-    (void)I2C_Bus_Init(&g_i2c2, &i2c2_cfg);
-    (void)I2C_Bus_Init(&g_i2c3, &i2c3_cfg);
-
-    /* OLED uses the same I2C3 bus as the PPG sensor. */
-    Sensor_Status_t st_oled = OLED_Init(&g_oled, &g_i2c3, OLED_I2C_ADDR_3C, NULL, 0U);
-    if (st_oled != SENSOR_OK) {
-        st_oled = OLED_Init(&g_oled, &g_i2c3, OLED_I2C_ADDR_3D, NULL, 0U);
+    const UART_PortCfg_t config = {BOARD_CONSOLE_UART, 115200U, 0U, 10U};
+    console_ready = UART_Port_Init(&console, &config) == DRV_OK;
+    if (console_ready) {
+        UART_EnableRxIRQ(&console);
+        NVIC_EnableIRQ(USART3_IRQn);
     }
-    snprintf(report, sizeof(report), "[OLED] status=%d\r\n", (int)st_oled);
-    log_line(report);
-    if (st_oled == SENSOR_OK) {
-        OLED_ShowBootScreen(&g_oled);
-        (void)OLED_Flush_Blocking(&g_oled);
+    StateManager_Init(&state);
+    SensorManager_Init(&sensors);
+    GPIO_WritePin(GPIOD, BOARD_LED_GREEN,
+                  sensors.imu_ready ? GPIO_PIN_SET : GPIO_PIN_RESET);
+
+    const uint32_t start = GetTick_ms();
+    ScheduledTask_t imu, baro, ppg, telemetry;
+    Scheduler_Init(&imu, start, APP_IMU_POLL_MS);
+    Scheduler_Init(&baro, start, APP_BARO_PERIOD_MS);
+    Scheduler_Init(&ppg, start, APP_PPG_PERIOD_MS);
+#if APP_MODE == APP_MODE_SENSOR_TEST
+    Scheduler_Init(&telemetry, start, 1000U);
+    report_sensors();
+    if (sensors.oled_ready) {
+        OLED_ShowBootScreen(&sensors.oled);
+        (void)OLED_BeginFlush(&sensors.oled);
     }
+#else
+    ScheduledTask_t features, activity, display;
+    Scheduler_Init(&features, start, APP_FEATURE_PERIOD_MS);
+    Scheduler_Init(&activity, start, APP_CLASS_PERIOD_MS);
+    Scheduler_Init(&display, start, APP_DISPLAY_PERIOD_MS);
+    Scheduler_Init(&telemetry, start, APP_TELEMETRY_PERIOD_MS);
+    const char *header = Telemetry_CsvHeader();
+    const size_t header_len = strlen(header);
+    console_write(header, (int)header_len, header_len + 1U);
+#endif
 
-    /* MPU-9250 host communication uses mode-0 SPI2. */
-    SPI_BusCfg_t spi_cfg = {BOARD_IMU_SPI, BOARD_IMU_SPI_BAUD, 50U};
-    /* Enable the sensor's data-ready status for foreground SPI polling. */
-    MPU9250_Config_t mpu_cfg = {MPU_ACCEL_8G, MPU_GYRO_500DPS, MPU_DLPF_20HZ, 9U, true};
-    Sensor_Status_t st_mpu = SENSOR_ERR_BUS;
-    if (SPI_Bus_Init(&g_spi2, &spi_cfg) == DRV_OK) {
-        st_mpu = MPU_Init(&g_mpu, &g_spi2, BOARD_IMU_CS_GPIO, BOARD_IMU_CS_PIN, &mpu_cfg);
-    }
-    uint8_t mpu_id = 0U;
-    if (g_mpu.bus != NULL) (void)MPU_WhoAmI(&g_mpu, &mpu_id);
-    snprintf(report, sizeof(report), "[MPU]  status=%d WHO_AM_I=0x%02X\r\n", (int)st_mpu, (unsigned)mpu_id);
-    log_line(report);
-
-    /* 3. HW-611 (BMP280) on I2C2 (0x76; try 0x77 if not found) */
-    BMP280_Config_t bmp_cfg = {BMP280_MODE_NORMAL, BMP280_OSRS_X2, BMP280_OSRS_X4, BMP280_FILTER_X4, BMP280_STANDBY_62_5MS};
-    uint16_t bmp_addr = BMP280_I2C_ADDR_LOW;
-    Sensor_Status_t st_bmp = BMP280_Init(&g_bmp, &g_i2c2, bmp_addr, &bmp_cfg);
-    if (st_bmp == SENSOR_ERR_BUS || st_bmp == SENSOR_ERR_TIMEOUT) {
-        bmp_addr = BMP280_I2C_ADDR_HIGH;
-        st_bmp = BMP280_Init(&g_bmp, &g_i2c2, bmp_addr, &bmp_cfg);
-    }
-    uint8_t bmp_id = 0U;
-    (void)BMP280_ReadChipID(&g_bmp, &bmp_id);
-    snprintf(report, sizeof(report), "[BMP]  status=%d addr=0x%02X chip_id=0x%02X\r\n",
-             (int)st_bmp, (unsigned)(bmp_addr >> 1), (unsigned)bmp_id);
-    log_line(report);
-
-    /* 4. MAX30100 / MAX30102 on I2C3 (0x57) — try 30102 first, fallback to 30100 */
-    /* Use one FIFO entry per conversion for the 100 Hz PPG filter. */
-    MAX3010X_Config_t max_cfg = {
-        MAX_VARIANT_30102, MAX_MODE_SPO2, 0x1FU, 0x1FU,
-        MAX_SR_100HZ, MAX_PW_411US, MAX_ADC_4096NA, MAX_AVG_1, true
-    };
-    Sensor_Status_t st_max = MAX_Init(&g_max, &g_i2c3, &max_cfg);
-    if (st_max == SENSOR_ERR_ID) {
-        max_cfg.variant = MAX_VARIANT_30100;
-        st_max = MAX_Init(&g_max, &g_i2c3, &max_cfg);
-    }
-    uint8_t part_id = 0U;
-    (void)MAX_ReadPartID(&g_max, &part_id);
-    snprintf(report, sizeof(report), "[MAX]  status=%d variant=%d part_id=0x%02X\r\n",
-             (int)st_max, (int)max_cfg.variant, (unsigned)part_id);
-    log_line(report);
-
-    /* 5. GY-GPS6MV2 on USART2 (9600 baud, DMA1 Stream 5 Channel 4) */
-    UART_PortCfg_t u2_cfg = {BOARD_GPS_UART, 9600U, MCU_APB1_HZ, 100U};
-    (void)UART_Port_Init(&g_uart2, &u2_cfg);
-    Sensor_Status_t st_gps = GPS_Init(&g_gps, &g_uart2, DMA1_Stream5, 4U);
-    NVIC_EnableIRQ(USART2_IRQn);
-    snprintf(report, sizeof(report), "[GPS]  status=%d (USART2 9600 baud circular DMA)\r\n", (int)st_gps);
-    log_line(report);
-
-    if (st_mpu == SENSOR_OK && st_bmp == SENSOR_OK && st_max == SENSOR_OK) {
-        GPIO_WritePin(GPIOD, LED_GREEN_PIN, GPIO_PIN_SET);
-        Buzzer_BeepPattern(&g_io, BUZZER_PATTERN_SINGLE_BEEP);
-    } else {
-        GPIO_WritePin(GPIOD, LED_RED_PIN, GPIO_PIN_SET);
-    }
-
-    ImuFilter_Init(&g_imu_filter);
-    PpgFilter_Init(&g_ppg_filter, PPG_SAMPLE_HZ);
-    if (st_mpu == SENSOR_OK) log_line("[IMU] Keep the device still for calibration.\r\n");
-
-    ImuFilterOutput_t motion = {0};
-    PPG_Data_t ppg = {0};
-    PpgFilterOutput_t pulse = {0};
-    bool dashboard_shown = false;
-    bool dashboard_gps_fix = false;
-    uint32_t last_imu_poll = GetTick_ms();
-    uint32_t last_ppg_poll = last_imu_poll;
-    uint32_t last_print = last_imu_poll;
-    while (1) {
-        uint32_t now = GetTick_ms();
-        GPS_ProcessBuffer(&g_gps, now);
-
-        if (st_mpu == SENSOR_OK && (now - last_imu_poll) >= IMU_POLL_MS) {
-            last_imu_poll = now;
-            bool ready;
-            if (MPU_DataReady(&g_mpu, &ready) == SENSOR_OK && ready &&
-                MPU_ReadRaw_Blocking(&g_mpu) == SENSOR_OK) {
-                MPU_ParseRawToSI(&g_mpu, GetTick_ms());
-                (void)ImuFilter_Update(&g_imu_filter, &g_mpu.data, &motion);
-            }
+    for (;;) {
+        if (Scheduler_Due(&imu, GetTick_ms())) (void)SensorManager_Imu(&sensors, &state);
+        if (Scheduler_Due(&ppg, GetTick_ms())) SensorManager_Ppg(&sensors, &state);
+        if (Scheduler_Due(&baro, GetTick_ms())) SensorManager_Baro(&sensors, &state);
+        const uint32_t now = GetTick_ms();
+        SensorManager_Gps(&sensors, &state, now);
+#if APP_MODE == APP_MODE_SENSOR_TEST
+        if (Scheduler_Due(&telemetry, now)) report_sensors();
+#else
+        const bool ack = take_acknowledgment();
+        if (ack || now - state.state.orientation.timestamp_ms > IMU_STALE_MS) {
+            if (ack || state.fall.current_state != FALL_STATE_MONITORING)
+                StateManager_FallIdle(&state, now, ack);
         }
-
-        if (st_max == SENSOR_OK && (now - last_ppg_poll) >= PPG_POLL_MS) {
-            last_ppg_poll = now;
-            bool drain = true;
-            /* Restart the waveform history after a long FIFO service gap. */
-            if (ppg.valid && (GetTick_ms() - ppg.timestamp_ms) >= FILTER_FRESH_MS) {
-                drain = MAX_ClearFIFO(&g_max) == SENSOR_OK;
-                if (drain) {
-                    ppg.valid = false;
-                    PpgFilter_Init(&g_ppg_filter, PPG_SAMPLE_HZ);
-                }
-            }
-            for (unsigned i = 0; drain && i < PPG_DRAIN_LIMIT; ++i) {
-                PPG_Data_t sample;
-                if (MAX_ReadFIFOSample_Blocking(&g_max, &sample) != SENSOR_OK) break;
-                ppg = sample;
-                pulse = PpgFilter_Update(&g_ppg_filter, &ppg, g_max.finger_detected);
-            }
+        update_alarm();
+        if (Scheduler_Due(&features, now)) StateManager_Features(&state, now);
+        if (Scheduler_Due(&activity, now)) StateManager_Classify(&state, now);
+        if (Scheduler_Due(&telemetry, now)) {
+            char line[TELEMETRY_TX_BUF_SIZE];
+            state.state.missed_releases = imu.missed + baro.missed + ppg.missed +
+                                          features.missed + activity.missed + telemetry.missed + display.missed;
+            state.state.uart_rx_errors = console.rx_errors + console.rx_dropped +
+                                          sensors.gps_uart.rx_errors + sensors.gps_uart.rx_dropped;
+            const SystemState_t snapshot = StateManager_Snapshot(&state, now);
+            const int length = Telemetry_FormatCsv(line, sizeof(line), &snapshot);
+            console_write(line, length, sizeof(line));
         }
-
-        now = GetTick_ms();
-        if ((now - last_print) >= 500U) {
-            last_print = now;
-            if (st_bmp == SENSOR_OK) (void)BMP280_ReadSample(&g_bmp);
-            const bool got_ppg = ppg.valid && (now - ppg.timestamp_ms) < FILTER_FRESH_MS;
-            const bool got_motion = motion.orientation.valid &&
-                                    (now - motion.timestamp_ms) < FILTER_FRESH_MS;
-
-            snprintf(report, sizeof(report),
-                     "t=%lums | Acc=(%.2f,%.2f,%.2f)g Gyro=(%.1f,%.1f,%.1f)dps | P=%.1fPa T=%.1fC | PPG_IR=%lu (cnt=%u) | GPS=%s (sats=%u) | "
-                     "IMU_FILTER=%u Impact=%.2fg Tilt=%.1fdeg | PPG_GOOD=%u AC=%.1f\r\n",
-                     (unsigned long)now,
-                     g_mpu.data.accel_g.x, g_mpu.data.accel_g.y, g_mpu.data.accel_g.z,
-                     g_mpu.data.gyro_dps.x, g_mpu.data.gyro_dps.y, g_mpu.data.gyro_dps.z,
-                     g_bmp.data.pressure_pa, g_bmp.data.temp_c,
-                     got_ppg ? (unsigned long)ppg.ir : 0UL,
-                     got_ppg && g_max.finger_detected ? 1U : 0U,
-                     g_gps.fix.is_valid ? "FIX" : "NOFIX",
-                     (unsigned)g_gps.fix.num_satellites,
-                     got_motion ? 1U : 0U,
-                     got_motion ? motion.impact_magnitude_g : 0.0f,
-                     got_motion ? motion.tilt_from_rest_deg : 0.0f,
-                     got_ppg && pulse.good ? 1U : 0U,
-                     got_ppg ? pulse.pulse_ac : 0.0f);
-            log_line(report);
-
-            /* Skip redundant blocking transfers on the shared PPG/display bus. */
-            if (st_oled == SENSOR_OK && !OLED_IsBusy(&g_oled) &&
-                (!dashboard_shown || dashboard_gps_fix != g_gps.fix.is_valid)) {
-                OLED_DashboardData_t dash = {
-                    .bpm = 0U, .hr_valid = false, .step_count = 0U,
-                    .activity = ACT_STANDING_STILL, .gps_fix = g_gps.fix.is_valid
-                };
-                OLED_ShowDashboard(&g_oled, &dash);
-                if (OLED_Flush_Blocking(&g_oled) == SENSOR_OK) {
-                    dashboard_shown = true;
-                    dashboard_gps_fix = dash.gps_fix;
-                }
-            }
+        if (sensors.oled_ready && Scheduler_Due(&display, now)) {
+            const SystemState_t snapshot = StateManager_Snapshot(&state, now);
+            DisplayManager_Render(&sensors.oled, &snapshot);
         }
+#endif
+        if (sensors.oled_ready) (void)DisplayManager_Service(&sensors.oled);
+        __WFI();
     }
 }
+#endif

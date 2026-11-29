@@ -1,16 +1,12 @@
-# Keil µVision 5 setup
+# Keil µVision 5 setup and first hardware test
 
-1. Install Arm Compiler 6, CMSIS-Core (`ARM.CMSIS`, repository pack 6.4.0) and the STM32F4 device pack (`Keil.STM32F4xx_DFP`, repository pack 3.1.1). Pack archives are in `project/packs/`.
-2. Create the wearable project in `project/` and select STM32F407VGTx and Arm Compiler 6. Select CMSIS CORE and Device Startup in Manage Run-Time Environment. Include exactly one STM32F407 startup assembly file and its matching `system_stm32f4xx.c`. Enable the Cortex-M4 single-precision FPU and the normal Arm C library for the floating-point diagnostic output.
-3. Under Options for Target → C/C++ → Include Paths, add the following paths relative to `project/`. Let the device pack supply the CMSIS and STM32F4 device include paths. Define `STM32F407xx` if the selected pack and target do not provide it.
+1. Install µVision 5 with Arm Compiler 6. Use Pack Installer for ARM.CMSIS 6.4.0 and Keil.STM32F4xx_DFP 2.17.1. The bundled archive for DFP 3.1.1 is a different release.
+2. Open `project/final_project.uvprojx`. Select `Target_1`, `STM32F407VGTx` and Arm Compiler 6. The target includes all `Src/**/*.c` sources, `Inc`, CMSIS Core and the RTE startup and system files. It uses Cortex-M4 single-precision FPU, C11, size optimization and MicroLIB. It places the image in 1 MiB Flash at 0x08000000 and application data in 128 KiB SRAM at 0x20000000. The 64 KiB CCM is available for CPU-only storage.
+3. Under **Options for Target → C/C++ → Define**, keep `STM32F407xx`. The default is `APP_MODE_SENSOR_TEST`. To select a different mode, add `APP_MODE=APP_MODE_BLINKY` or `APP_MODE=APP_MODE_FULL_SYSTEM`, then rebuild. Select one mode at a time.
+4. Under **Options for Target → Debug**, select **ST-Link Debugger**. In **Settings** choose SWD and 1 MHz for first bring-up. Under Flash Download use the STM32F4xx 1 MiB algorithm at 0x08000000. Connect the onboard ST-LINK USB connector and leave its jumpers installed for debugging the target MCU.
+5. Wire the sensors as shown in [Wiring](WIRING.md). Connect console TX PD8 to adapter RX, RX PD9 to adapter TX, and ground to ground. Start a serial terminal at 115200, 8-N-1, no flow control.
+6. **Rebuild**, then **Flash → Download**. Start debugging and run past initialization. Add `g_clock_status` and `g_sensor_debug` to Watch. Expect clock status 0, MPU ID 0x71, AK ID 0x48, BMP ID 0x58 and MAX30100 ID 0x11 (MAX30102 ID 0x15). The OLED should show 407. The UART report lists these IDs and statuses. The GPS sentence count should rise before position lock.
+7. Verify about 100 IMU and PPG samples per second and about 25 BMP samples per second. If needed, flash Blinky and confirm that the green LED toggles every 500 ms. Use the Watch status and a scope to diagnose wiring and bus faults.
+8. After the identification and acquisition checks, build and flash Full System. Hold the wearable still for about five seconds of gyro calibration. Observe the CSV and OLED, then run the end-to-end checks in [Testing](TESTING.md). The onboard button and console `D` acknowledge a latched fall alert.
 
-```text
-.\Inc;.\Inc\periph-drivers;.\Inc\sensor-drivers;.\Inc\signal-processing;.\Inc\classification;.\Inc\app
-```
-
-4. Add `Src/main.c`, the implemented RCC, GPIO, I2C, SPI and UART sources, all six sensor sources in `Src/sensor-drivers/`, `Src/signal-processing/calibration.c`, `Src/signal-processing/filters.c`, `Src/signal-processing/imu_filter.c`, `Src/signal-processing/ppg_filter.c`, and `Src/app/alert_io.c` and `Src/app/telemetry.c`. Add pending modules as their implementations land. Set the default device Flash/RAM regions or retain a matching STM32F407VG linker configuration.
-5. For a separate hardware diagnostic target substitute `tests/integration/hardware_main.c` for `Src/main.c`. Select a mode with a preprocessor define such as `TEST_MODE=4`. Each target uses one entry point and one set of interrupt handlers.
-
-Keep NaN and infinity checks enabled for signal processing. If the target uses fast floating-point defaults, add `-fhonor-nans -fhonor-infinities` to the Arm Compiler 6 C options.
-
-The tracked `test-project/test-blinky.uvprojx` and `cube-mx/project-pinmapping/MDK-ARM/project-pinmapping.uvproj` reference their own existing sources. They can be used independently. Building the wearable requires the target setup above. The inherited top-level `drivers/` snapshots and CubeMX HAL files are outside the wearable build.
+The older `tests/integration/hardware_main.c` harness uses its own entry point and ISRs. A target for that harness must omit `Src/main.c` and select a `TEST_MODE`.

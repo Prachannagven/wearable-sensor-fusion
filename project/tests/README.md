@@ -1,3 +1,5 @@
-# Test targets
+# Wearable verification
 
-The test directories follow firmware ownership. Use the standalone diagnostic entry point for bring-up and the host test for shared contracts. [Testing guide](../docs/TESTING.md)
+Use `python project/tests/run_host.py --cc gcc` from the repository root for native C assertions. The hardware harness has a separate entry point. The active firmware provides its own Blinky and Sensor Test build modes.
+
+[Executed checks and hardware checklist](../docs/TESTING.md) · [Keil bring-up](../docs/KEIL_SETUP.md)

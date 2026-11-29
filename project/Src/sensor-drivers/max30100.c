@@ -226,7 +226,12 @@ Sensor_Status_t MAX_GetAvailableSamples(MAX3010X_Handle_t *dev, uint8_t *count) 
     uint8_t wr = ptrs[0] & 0x1FU, rd = ptrs[2] & 0x1FU;
     uint8_t depth = (dev->config.variant == MAX_VARIANT_30102) ? 32U : 16U;
     *count = (uint8_t)((wr - rd + depth) % depth);
-    if (*count == 0U && (ptrs[1] & 0x1FU) != 0U) *count = depth;   /* FIFO full: WR == RD but overflow counter != 0 */
+    if ((ptrs[1] & (depth - 1U)) != 0U) {
+        ++dev->fifo_overflows;
+        *count = 0U;
+        (void)MAX_ClearFIFO(dev);
+        return SENSOR_ERR_NOT_READY;
+    }
     return SENSOR_OK;
 }
 
@@ -378,4 +383,24 @@ float MAX_GetSignalQuality(const MAX3010X_Handle_t *dev) {
     if (ir > (max_adc * 95U) / 100U) return 0.2f;
     if (ir < dev->contact_ir_thresh) return 0.0f;
     return 1.0f;
+}
+
+Sensor_Status_t MAX_ReadFIFOBatch(MAX3010X_Handle_t *dev, PPG_Data_t *samples,
+                                 uint8_t capacity, uint8_t *count) {
+    if (dev == NULL || samples == NULL || count == NULL || capacity == 0U || capacity > 4U)
+        return SENSOR_ERR_PARAM;
+    *count = 0U;
+    uint8_t available;
+    Sensor_Status_t st = MAX_GetAvailableSamples(dev, &available);
+    if (st != SENSOR_OK) return st;
+    if (available == 0U) return SENSOR_ERR_NOT_READY;
+    if (available > capacity) available = capacity;
+    const uint8_t bps = max_bytes_per_sample(dev);
+    const uint8_t reg = dev->config.variant == MAX_VARIANT_30102 ? MAX_REG_FIFO_DATA_30102 : MAX_REG_FIFO_DATA_30100;
+    uint8_t raw[4U * 6U];
+    st = max_read_regs(dev, reg, raw, available * bps);
+    if (st != SENSOR_OK) return st;
+    for (uint8_t i = 0U; i < available; ++i) max_unpack_sample(dev, &raw[i*bps], &samples[i], 0U);
+    *count = available;
+    return SENSOR_OK;
 }

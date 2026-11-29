@@ -1,5 +1,6 @@
 #include "app/telemetry.h"
 #include <stddef.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -116,4 +117,100 @@ Telemetry_HostCmd_t Telemetry_ParseHostCommand(Telemetry_Handle_t *telem, const 
 
 bool Telemetry_IsBusy(const Telemetry_Handle_t *telem) {
     return (telem != NULL) ? telem->tx_busy : false;
+}
+
+const char *Telemetry_CsvHeader(void) {
+    return "time_ms,activity,direction,fall,steps,cadence_spm,ax_g,ay_g,az_g,jerk_g_s,"
+           "pitch_deg,roll_deg,yaw_deg,altitude_m,bpm,latitude,longitude,valid,errors,"
+           "possible_falls,confirmed_falls,rejected_falls,missed,ppg_lost,uart_lost,tx_dropped\r\n";
+}
+
+typedef struct {
+    char *text;
+    size_t capacity, length;
+} CsvWriter;
+
+static void csv_char(CsvWriter *w, char ch) {
+    if (w->length < w->capacity - 1U) w->text[w->length] = ch;
+    ++w->length;
+}
+
+static void csv_uint(CsvWriter *w, uint32_t value) {
+    char digits[10];
+    unsigned count = 0U;
+    do {
+        digits[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value != 0U);
+    while (count > 0U) csv_char(w, digits[--count]);
+}
+
+static void csv_number(CsvWriter *w, uint32_t value) {
+    csv_char(w, ',');
+    csv_uint(w, value);
+}
+
+static void csv_fixed(CsvWriter *w, double value, uint32_t scale) {
+    csv_char(w, ',');
+    const double scaled = fabs(value) * scale + 0.5;
+    const uint32_t units = scaled < 4294967296.0 ? (uint32_t)scaled : 0U;
+    if (value < 0.0 && units != 0U) csv_char(w, '-');
+    csv_uint(w, units / scale);
+    csv_char(w, '.');
+    uint32_t fraction = units % scale;
+    for (uint32_t digit = scale / 10U; digit != 0U; digit /= 10U) {
+        csv_char(w, (char)('0' + fraction / digit));
+        fraction %= digit;
+    }
+}
+
+int Telemetry_FormatCsv(char *line, size_t capacity, const SystemState_t *s) {
+    if (line == NULL || capacity == 0U || s == NULL) return -1;
+    const MotionFeatures_t *m = &s->motion;
+    const Orientation_t *o = &s->orientation;
+    const Classification_t *c = &s->classification;
+    const unsigned valid = (o->valid ? 1U : 0U) | (o->yaw_valid ? 2U : 0U) |
+                           (m->steps_valid ? 4U : 0U) | (m->altitude_valid ? 8U : 0U) |
+                           (s->heart_rate.valid ? 16U : 0U) | (s->gps.fix_valid ? 32U : 0U) |
+                           (m->motion_valid ? 64U : 0U);
+    const unsigned errors = (s->imu_status != SENSOR_OK ? 1U : 0U) |
+                            (s->barometer_status != SENSOR_OK ? 2U : 0U) |
+                            (s->ppg_status != SENSOR_OK ? 4U : 0U) |
+                            (s->gps_status != SENSOR_OK ? 8U : 0U) |
+                            (s->missed_releases != 0U ? 16U : 0U) |
+                            (s->motion_overruns != 0U ? 32U : 0U) |
+                            (s->ppg_overflows != 0U ? 64U : 0U) |
+                            (s->uart_rx_errors != 0U ? 128U : 0U) |
+                            (s->telemetry_drops != 0U ? 256U : 0U);
+    CsvWriter w = {line, capacity, 0U};
+    csv_uint(&w, s->timestamp_ms);
+    csv_number(&w, (uint32_t)c->activity);
+    csv_number(&w, (uint32_t)c->direction);
+    csv_number(&w, (uint32_t)c->fall_state);
+    csv_number(&w, m->step_count);
+    csv_fixed(&w, m->cadence_spm, 10U);
+    csv_fixed(&w, o->valid ? s->accel_g.x : 0.0f, 1000U);
+    csv_fixed(&w, o->valid ? s->accel_g.y : 0.0f, 1000U);
+    csv_fixed(&w, o->valid ? s->accel_g.z : 0.0f, 1000U);
+    csv_fixed(&w, o->valid ? m->jerk_g_s : 0.0f, 100U);
+    csv_fixed(&w, o->valid ? o->pitch_deg : 0.0f, 100U);
+    csv_fixed(&w, o->valid ? o->roll_deg : 0.0f, 100U);
+    csv_fixed(&w, o->yaw_valid ? o->yaw_deg : 0.0f, 100U);
+    csv_fixed(&w, m->altitude_valid ? m->relative_altitude_m : 0.0f, 1000U);
+    csv_number(&w, s->heart_rate.valid ? s->heart_rate.bpm : 0U);
+    csv_fixed(&w, s->gps.fix_valid ? s->gps.latitude : 0.0, 1000000U);
+    csv_fixed(&w, s->gps.fix_valid ? s->gps.longitude : 0.0, 1000000U);
+    csv_number(&w, valid);
+    csv_number(&w, errors);
+    csv_number(&w, s->possible_falls);
+    csv_number(&w, s->confirmed_falls);
+    csv_number(&w, s->rejected_falls);
+    csv_number(&w, s->missed_releases);
+    csv_number(&w, s->ppg_overflows);
+    csv_number(&w, s->uart_rx_errors);
+    csv_number(&w, s->telemetry_drops);
+    csv_char(&w, '\r');
+    csv_char(&w, '\n');
+    w.text[w.length < w.capacity ? w.length : w.capacity - 1U] = '\0';
+    return (int)w.length;
 }

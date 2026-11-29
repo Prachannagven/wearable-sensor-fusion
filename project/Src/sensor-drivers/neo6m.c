@@ -212,6 +212,13 @@ static void gps_consume(GPS_Handle_t *gps, char c, uint32_t now_ms) {
                 gps->last_sentence_ms = now_ms;
                 if (strncmp(gps->nmea_line + 3, "GGA", 3) == 0) (void)GPS_ParseGGA(gps, gps->nmea_line, now_ms);
                 else if (strncmp(gps->nmea_line + 3, "RMC", 3) == 0) (void)GPS_ParseRMC(gps, gps->nmea_line, now_ms);
+                else if (strncmp(gps->nmea_line + 3, "GSV", 3) == 0) {
+                    char count[4];
+                    if (get_csv_field(gps->nmea_line, 3, count, sizeof(count))) {
+                        gps->satellites_in_view = nmea_byte(count);
+                        gps->satellites_timestamp_ms = now_ms;
+                    }
+                }
             } else {
                 gps->checksum_errors++;
             }
@@ -259,6 +266,8 @@ void GPS_GetLatestData(const GPS_Handle_t *gps, GPS_Data_t *out) {
     out->speed_kmh = gps->fix.speed_kmh;
     out->speed_timestamp_ms = gps->speed_timestamp_ms;
     out->speed_valid = gps->speed_valid;
+    out->satellites_in_view = gps->satellites_in_view;
+    out->satellites_timestamp_ms = gps->satellites_timestamp_ms;
 }
 
 bool GPS_HasValidFix(const GPS_Handle_t *gps) {

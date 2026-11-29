@@ -24,6 +24,21 @@ static void test_last_bpm(void) {
     assert(!disconnected.heart_rate.valid && disconnected.last_bpm == live.last_bpm);
 }
 
+static void test_still_with_resting_offset(void) {
+    StateManager_t s;
+    StateManager_Init(&s);
+    IMU_Data_t imu = {.valid = true, .accel_g = {0, 0, 1.106f}};
+    for (unsigned i = 1U; i <= IMU_CAL_SAMPLES + 400U; ++i) {
+        imu.timestamp_ms = 10U * i;
+        imu.accel_g.z = i % 2U ? 1.103f : 1.109f;
+        StateManager_Imu(&s, &imu);
+        if (i % 10U == 0U) StateManager_Features(&s, imu.timestamp_ms);
+        if (i % 20U == 0U) StateManager_Classify(&s, imu.timestamp_ms);
+    }
+    assert(s.state.motion.motion_valid && s.state.motion.step_count == 0U);
+    assert(s.state.classification.activity == ACT_STANDING_STILL);
+}
+
 static void test_fast_fall(void) {
     StateManager_t s;
     StateManager_Init(&s);
@@ -61,6 +76,7 @@ static void test_fast_fall(void) {
 int main(void) {
     test_fast_fall();
     test_last_bpm();
+    test_still_with_resting_offset();
     StateManager_t s;
     StateManager_Init(&s);
     const uint32_t stamp = UINT32_MAX - 2U;
@@ -70,7 +86,8 @@ int main(void) {
     s.state.motion.motion_valid = true;
     s.state.motion.timestamp_ms = stamp;
     s.state.heart_rate = (HeartRate_t){.timestamp_ms = stamp, .valid = true, .bpm = 74U};
-    s.state.gps = (GPS_Data_t){.timestamp_ms = stamp, .fix_valid = true};
+    s.state.gps = (GPS_Data_t){.timestamp_ms = stamp, .fix_valid = true,
+                              .satellites_in_view = 2U, .satellites_timestamp_ms = stamp};
     s.state.classification.fall_state = FALL_STATE_ALERT_ACTIVE;
     const SystemState_t fresh = StateManager_Snapshot(&s, 10U);
     assert(fresh.timestamp_ms == 10U && fresh.orientation.yaw_valid && fresh.gps.fix_valid);
@@ -79,6 +96,8 @@ int main(void) {
     const SystemState_t stale = StateManager_Snapshot(&s, 3500U);
     assert(!stale.orientation.valid && !stale.orientation.yaw_valid && !stale.motion.motion_valid);
     assert(!stale.heart_rate.valid && !stale.gps.fix_valid);
+    assert(stale.gps.satellites_in_view == 2U);
+    assert(StateManager_Snapshot(&s, 11000U).gps.satellites_in_view == 0U);
     assert(stale.classification.fall_state == FALL_STATE_ALERT_ACTIVE);
     assert(s.state.orientation.yaw_valid && s.state.gps.fix_valid);
 }

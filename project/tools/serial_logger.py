@@ -11,7 +11,8 @@ BASE_FIELDS = (
     "possible_falls confirmed_falls rejected_falls missed ppg_lost uart_lost tx_dropped"
 ).split()
 SENSOR_FIELDS = "imu_health mag_health baro_health ppg_health gps_health oled_health".split()
-FIELDS = BASE_FIELDS + SENSOR_FIELDS
+HEALTH_FIELDS = BASE_FIELDS + SENSOR_FIELDS
+FIELDS = HEALTH_FIELDS + ["satellites_in_view"]
 FLOAT_FIELDS = {
     "cadence_spm", "ax_g", "ay_g", "az_g", "jerk_g_s", "pitch_deg", "roll_deg",
     "yaw_deg", "altitude_m", "latitude", "longitude",
@@ -29,11 +30,11 @@ def parse_row(line):
         return None
     try:
         values = next(csv.reader([line], strict=True))
-        if len(values) not in (len(BASE_FIELDS), len(FIELDS)):
+        if len(values) not in (len(BASE_FIELDS), len(HEALTH_FIELDS), len(FIELDS)):
             return None
         row = {}
         for key, value in zip(FIELDS, values):
-            if key in SENSOR_FIELDS and not value:
+            if (key in SENSOR_FIELDS or key == "satellites_in_view") and not value:
                 continue
             number = float(value) if key in FLOAT_FIELDS else int(value)
             if key in FLOAT_FIELDS:
@@ -42,6 +43,8 @@ def parse_row(line):
             elif not 0 <= number <= 0xFFFFFFFF:
                 return None
             if key in SENSOR_FIELDS and number > 3:
+                return None
+            if key == "satellites_in_view" and number > 255:
                 return None
             row[key] = number
         if (row["activity"] > 5 or row["direction"] > 2 or row["fall"] > 3

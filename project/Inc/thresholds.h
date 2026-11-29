@@ -33,6 +33,7 @@
 #define IMU_STALE_MS  60U /* Maximum usable inertial age. */
 #define BARO_STALE_MS 240U /* Maximum usable pressure age. */
 #define GPS_STALE_MS 3000U /* Maximum usable GPS data or sentence age. */
+#define GPS_SATELLITES_STALE_MS 10000U /* GSV may be sent less often than position reports. */
 #define MAG_STREAM_STALE_MS 100U /* Maximum age for a recent magnetic sample. */
 #define PPG_STREAM_STALE_MS 200U /* Maximum age for a recent raw optical sample. */
 #define DIRECTION_MIN_STEPS 3U /* Minimum phase samples on a calibrated mount. */
@@ -54,10 +55,10 @@
 
 /* ---------- STILLNESS THRESHOLDS ---------- */
 
-#define STILL_ACCEL_ENTER 0.00f
-#define STILL_ACCEL_EXIT 0.12f
+#define STILL_ACCEL_ENTER 0.14f /* Allow the measured ~0.11 g resting offset. */
+#define STILL_ACCEL_EXIT 0.18f
 
-#define STILL_CADENCE_ENTER 0.0f
+#define STILL_CADENCE_ENTER 8.0f
 #define STILL_CADENCE_EXIT 15.0f
 
 

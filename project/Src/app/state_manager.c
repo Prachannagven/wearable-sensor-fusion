@@ -152,5 +152,7 @@ SystemState_t StateManager_Snapshot(const StateManager_t *s, uint32_t now) {
     copy.heart_rate.valid &= now - copy.heart_rate.timestamp_ms <= PPG_BEAT_MAX_MS;
     copy.gps.fix_valid &= now - copy.gps.timestamp_ms <= GPS_STALE_MS;
     copy.gps.speed_valid &= now - copy.gps.speed_timestamp_ms <= GPS_STALE_MS;
+    if (now - copy.gps.satellites_timestamp_ms > GPS_SATELLITES_STALE_MS)
+        copy.gps.satellites_in_view = 0U;
     return copy;
 }

@@ -11,9 +11,23 @@ static const char *activity_label(Activity_State_t state) {
     }
 }
 
+static void draw_gps_status(OLED_Handle_t *oled, const GPS_Data_t *gps) {
+    static const uint8_t pin[] = {0x3CU, 0x42U, 0x81U, 0x99U, 0x99U, 0x42U, 0x24U, 0x18U, 0x08U};
+    OLED_DrawBitmap(oled, 104U, 3U, pin, 8U, sizeof(pin), OLED_COLOR_WHITE);
+    OLED_DrawNumber(oled, 116U, 3U, gps->satellites_in_view, 1U);
+    if (gps->fix_valid) {
+        OLED_DrawLine(oled, 116U, 13U, 118U, 15U, OLED_COLOR_WHITE);
+        OLED_DrawLine(oled, 118U, 15U, 123U, 10U, OLED_COLOR_WHITE);
+    } else {
+        OLED_DrawLine(oled, 116U, 10U, 121U, 15U, OLED_COLOR_WHITE);
+        OLED_DrawLine(oled, 121U, 10U, 116U, 15U, OLED_COLOR_WHITE);
+    }
+}
+
 Sensor_Status_t DisplayManager_Render(OLED_Handle_t *oled, const SystemState_t *s) {
     if (OLED_IsBusy(oled)) return SENSOR_BUSY;
     OLED_Clear(oled);
+    draw_gps_status(oled, &s->gps);
     OLED_DrawText(oled, 4U, 3U, "BPM", 2U);
     if (s->last_bpm != 0U) {
         OLED_DrawNumber(oled, 38U, 3U, s->last_bpm, 2U);

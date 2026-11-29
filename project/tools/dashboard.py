@@ -40,6 +40,11 @@ def draw_sensor_lights(panel, row):
     for i, (label, status) in enumerate(zip(SENSOR_LABELS, statuses)):
         detail = ("Unknown", WAIT_LABELS[i], "Reading" if i < 5 else "Online", "Fault")[status]
         ax.text(i, 0.38, label, ha="center", va="center", weight="bold")
+        if label == "GPS" and row is not None:
+            count = row.get("satellites_in_view", "—")
+            mark = "✓ Fix" if row["valid"] & 32 else "× No fix"
+            ax.text(i, 0.11, f"{count} in view\n{mark}", ha="center", va="center", fontsize="x-small")
+            continue
         ax.text(i, 0.12, detail, ha="center", va="center", fontsize="small")
     ax.set(xlim=(-0.6, len(statuses) - 0.4), ylim=(0, 1))
 

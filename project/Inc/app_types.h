@@ -109,6 +109,8 @@ typedef struct {
     uint32_t speed_timestamp_ms; /**< Host receipt time of the speed report, if speed_valid. */
     bool fix_valid;              /**< Position and its timestamp are usable. */
     bool speed_valid;            /**< Speed and its timestamp are usable. */
+    uint8_t satellites_in_view;  /**< Latest receiver-reported GSV count, zero when stale. */
+    uint32_t satellites_timestamp_ms;
 } GPS_Data_t;
 
 typedef struct {

@@ -44,6 +44,8 @@ typedef struct {
     uint8_t           nmea_idx;
     GPS_Fix_t         fix;
     uint32_t          speed_timestamp_ms;
+    uint32_t          satellites_timestamp_ms;
+    uint8_t           satellites_in_view;
     bool              position_valid;
     bool              speed_valid;
     uint32_t          sentences_parsed;

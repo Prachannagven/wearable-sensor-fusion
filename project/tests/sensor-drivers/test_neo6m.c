@@ -60,4 +60,10 @@ int main(void) {
     assert(!data.fix_valid && !data.speed_valid);
     feed(&gps, "GPRMC,123522,V,,,,,,,230394", 4000U);
     assert(!GPS_HasValidFix(&gps));
+    feed(&gps, "GPGSV,1,1,02,01,30,120,20,03,20,180,19", 4100U);
+    GPS_GetLatestData(&gps, &data);
+    assert(!data.fix_valid && data.satellites_in_view == 2U && data.satellites_timestamp_ms == 4100U);
+    feed(&gps, "GPGSV,1,1,00", 5100U);
+    GPS_GetLatestData(&gps, &data);
+    assert(data.satellites_in_view == 0U && data.satellites_timestamp_ms == 5100U);
 }

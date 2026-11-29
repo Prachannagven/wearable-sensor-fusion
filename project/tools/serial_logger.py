@@ -58,7 +58,7 @@ def log(port, baud, output):
 
     alerts = False
     invalid = 0
-    with serial.serial_for_url(port, baud, timeout=0.25) as uart, output.open(
+    with serial.Serial(port, baud, timeout=0.25) as uart, output.open(
             "x", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, FIELDS)
         writer.writeheader()
@@ -84,7 +84,7 @@ def log(port, baud, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("port", help="Serial port (COM8) or ESP bridge (socket://HOST:3333)")
+    parser.add_argument("port", help="Serial port, for example COM8 or /dev/ttyUSB0")
     parser.add_argument("output", type=Path, help="New CSV file")
     parser.add_argument("--baud", type=int, default=115200)
     args = parser.parse_args()

@@ -1,4 +1,4 @@
-"""View validated wearable telemetry and alerts over serial or TCP."""
+"""View validated wearable telemetry and alerts live on a serial port."""
 import argparse
 from collections import deque
 import csv
@@ -49,8 +49,8 @@ def main():
     import serial
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("port", help="Serial port (COM8) or ESP bridge (socket://HOST:3333)")
-    parser.add_argument("--baud", type=int, default=115200, help="Baud rate for a local serial port")
+    parser.add_argument("port", help="Serial port, for example COM8 or /dev/ttyUSB0")
+    parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--samples", type=int, default=300, help="Rows retained in the live plot")
     parser.add_argument("--log", type=Path, help="Write a new CSV file while viewing")
     args = parser.parse_args()
@@ -67,7 +67,7 @@ def main():
     showing_live = False
     connected = True
     try:
-        stream = serial.serial_for_url(args.port, args.baud, timeout=0)
+        stream = serial.Serial(args.port, args.baud, timeout=0)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     with stream:
@@ -109,7 +109,7 @@ def main():
                     if live:
                         title = "FALL ALERT" if active else "Wearable telemetry"
                     else:
-                        title = "Telemetry disconnected" if not connected else "No recent telemetry"
+                        title = "Serial disconnected" if not connected else "No recent telemetry"
                         if active:
                             title += " · last received: FALL ALERT"
                     figure.suptitle(title, color="red" if active else "black")

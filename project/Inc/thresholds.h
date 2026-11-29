@@ -32,6 +32,8 @@
 #define IMU_STALE_MS  60U /* Maximum usable inertial age. */
 #define BARO_STALE_MS 240U /* Maximum usable pressure age. */
 #define GPS_STALE_MS 3000U /* Maximum usable GPS data or sentence age. */
+#define MAG_STREAM_STALE_MS 100U /* Maximum age for a recent magnetic sample. */
+#define PPG_STREAM_STALE_MS 200U /* Maximum age for a recent raw optical sample. */
 #define DIRECTION_MIN_STEPS 3U /* Minimum phase samples on a calibrated mount. */
 #define DIRECTION_MIN_G 0.05f /* Minimum mean absolute forward-axis acceleration. */
 

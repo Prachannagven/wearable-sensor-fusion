@@ -8,6 +8,7 @@
 #define MAX_REG_MODE_CFG_30100    0x06U
 #define MAX_REG_SPO2_CFG_30100    0x07U
 #define MAX_REG_LED_CFG_30100     0x09U
+#define MAX30100_SPO2_HI_RES      0x40U
 
 #define MAX_REG_FIFO_WR_PTR_30102 0x04U
 #define MAX_REG_FIFO_RD_PTR_30102 0x06U
@@ -157,10 +158,12 @@ Sensor_Status_t MAX_SetLEDCurrent(MAX3010X_Handle_t *dev, uint8_t red_pa, uint8_
 }
 
 static Sensor_Status_t max_update_spo2_reg(MAX3010X_Handle_t *dev) {
-    uint8_t reg = (dev->config.variant == MAX_VARIANT_30102) ? MAX_REG_SPO2_CFG_30102 : MAX_REG_SPO2_CFG_30100;
-    uint8_t val = (uint8_t)((((uint8_t)dev->config.adc_range & 0x03U) << 5) |
-                            (((uint8_t)dev->config.sample_rate & 0x07U) << 2) |
-                            ((uint8_t)dev->config.pulse_width & 0x03U));
+    const bool is30102 = dev->config.variant == MAX_VARIANT_30102;
+    const uint8_t reg = is30102 ? MAX_REG_SPO2_CFG_30102 : MAX_REG_SPO2_CFG_30100;
+    const uint8_t adc_config = is30102 ? (uint8_t)(((uint8_t)dev->config.adc_range & 0x03U) << 5)
+                                      : MAX30100_SPO2_HI_RES;
+    const uint8_t val = (uint8_t)(adc_config | (((uint8_t)dev->config.sample_rate & 0x07U) << 2) |
+                                  ((uint8_t)dev->config.pulse_width & 0x03U));
     return max_write_reg(dev, reg, val);
 }
 
@@ -211,27 +214,40 @@ Sensor_Status_t MAX_ClearFIFO(MAX3010X_Handle_t *dev) {
     if (dev == NULL) return SENSOR_ERR_PARAM;
     uint8_t zeros[3] = {0U, 0U, 0U};
     uint8_t start_reg = (dev->config.variant == MAX_VARIANT_30102) ? MAX_REG_FIFO_WR_PTR_30102 : MAX_REG_FIFO_WR_PTR_30100;
-    if (I2C_MemWrite_Blocking(dev->bus, dev->dev_addr, start_reg, zeros, 3U) != DRV_OK) return SENSOR_ERR_BUS;
+    Sensor_Status_t st = drv_to_sensor_status(I2C_MemWrite_Blocking(dev->bus, dev->dev_addr, start_reg, zeros, 3U));
+    if (st != SENSOR_OK) return st;
     dev->ring_head = 0U;
     dev->ring_tail = 0U;
+    dev->fifo_clear_pending = false;
     return SENSOR_OK;
 }
 
 Sensor_Status_t MAX_GetAvailableSamples(MAX3010X_Handle_t *dev, uint8_t *count) {
     if (dev == NULL || count == NULL) return SENSOR_ERR_PARAM;
+    *count = 0U;
+    if (dev->fifo_clear_pending) {
+        const Sensor_Status_t st = MAX_ClearFIFO(dev);
+        return st == SENSOR_OK ? SENSOR_ERR_NOT_READY : st;
+    }
+    const bool is30102 = dev->config.variant == MAX_VARIANT_30102;
     uint8_t ptrs[3] = {0U};
-    uint8_t start_reg = (dev->config.variant == MAX_VARIANT_30102) ? MAX_REG_FIFO_WR_PTR_30102 : MAX_REG_FIFO_WR_PTR_30100;
+    const uint8_t start_reg = is30102 ? MAX_REG_FIFO_WR_PTR_30102 : MAX_REG_FIFO_WR_PTR_30100;
     Sensor_Status_t st = max_read_regs(dev, start_reg, ptrs, 3U);
     if (st != SENSOR_OK) return st;
-    uint8_t wr = ptrs[0] & 0x1FU, rd = ptrs[2] & 0x1FU;
-    uint8_t depth = (dev->config.variant == MAX_VARIANT_30102) ? 32U : 16U;
-    *count = (uint8_t)((wr - rd + depth) % depth);
-    if ((ptrs[1] & (depth - 1U)) != 0U) {
+    const uint8_t mask = is30102 ? 0x1FU : 0x0FU;
+    if ((ptrs[1] & mask) != 0U) {
         ++dev->fifo_overflows;
-        *count = 0U;
-        (void)MAX_ClearFIFO(dev);
-        return SENSOR_ERR_NOT_READY;
+        /* Popping a complete sample releases the full FIFO and resets its loss counter. */
+        uint8_t discarded[6];
+        const uint8_t data_reg = is30102 ? MAX_REG_FIFO_DATA_30102 : MAX_REG_FIFO_DATA_30100;
+        st = max_read_regs(dev, data_reg, discarded, max_bytes_per_sample(dev));
+        if (st != SENSOR_OK) return st;
+        /* Drop the remaining backlog so the pulse filter can restart with fresh samples. */
+        dev->fifo_clear_pending = true;
+        st = MAX_ClearFIFO(dev);
+        return st == SENSOR_OK ? SENSOR_ERR_NOT_READY : st;
     }
+    *count = (uint8_t)((ptrs[0] - ptrs[2]) & mask);
     return SENSOR_OK;
 }
 

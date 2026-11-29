@@ -15,6 +15,19 @@ typedef enum {
     SENSOR_BUSY = -6           /**< Another transaction is in progress. */
 } Sensor_Status_t;
 
+/* Values and slot order are part of the full-system CSV protocol. */
+typedef enum {
+    SENSOR_HEALTH_UNKNOWN = 0,
+    SENSOR_HEALTH_WAITING,
+    SENSOR_HEALTH_READY,
+    SENSOR_HEALTH_FAULT
+} SensorHealth_t;
+
+typedef enum {
+    SENSOR_SLOT_IMU, SENSOR_SLOT_MAG, SENSOR_SLOT_BARO,
+    SENSOR_SLOT_PPG, SENSOR_SLOT_GPS, SENSOR_SLOT_OLED, SENSOR_SLOT_COUNT
+} SensorSlot_t;
+
 /* Vector axes use their containing sample's frame, units, time and validity. */
 typedef struct {
     float x; /**< X component. */
@@ -168,6 +181,7 @@ typedef struct {
     Sensor_Status_t barometer_status; /**< Latest barometer acquisition status at publication. */
     Sensor_Status_t ppg_status; /**< Latest PPG acquisition status at publication. */
     Sensor_Status_t gps_status; /**< Latest GPS acquisition status at publication. */
+    SensorHealth_t sensor_health[SENSOR_SLOT_COUNT];
 } SystemState_t;
 
 #endif /* APP_TYPES_H */

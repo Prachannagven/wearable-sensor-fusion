@@ -33,7 +33,9 @@ int main(void) {
         .classification = {.activity = ACT_WALKING, .direction = DIR_BACKWARD,
                            .fall_state = FALL_STATE_ALERT_ACTIVE},
         .heart_rate = {.bpm = 72U, .valid = true},
-        .imu_status = SENSOR_ERR_BUS
+        .imu_status = SENSOR_ERR_BUS,
+        .sensor_health = {SENSOR_HEALTH_FAULT, SENSOR_HEALTH_WAITING, SENSOR_HEALTH_READY,
+                          SENSOR_HEALTH_READY, SENSOR_HEALTH_READY, SENSOR_HEALTH_UNKNOWN}
     };
     char row[TELEMETRY_TX_BUF_SIZE];
     const int n = Telemetry_FormatCsv(row, sizeof(row), &state);
@@ -41,6 +43,8 @@ int main(void) {
     assert(columns(row) == columns(Telemetry_CsvHeader()));
     assert(strstr(row, "123,2,2,3,18,93.0,") == row);
     assert(strstr(row, ",72,-20.050000,70.300000,52,1,") != NULL);
+    assert(strstr(Telemetry_CsvHeader(), "imu_health,mag_health,baro_health,ppg_health,gps_health,oled_health\r\n"));
+    assert(strcmp(row + n - (sizeof(",3,1,2,2,2,0\r\n") - 1U), ",3,1,2,2,2,0\r\n") == 0);
     assert(Telemetry_FormatCsv(row, 4U, &state) > 4);
     assert(Telemetry_FormatCsv(NULL, 0U, &state) < 0);
     puts("Full-system CSV format passed.");

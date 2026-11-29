@@ -60,6 +60,9 @@ build/
 # Python
 __pycache__
 
+# Local ESP32 Wi-Fi credentials
+/project/esp32/telemetry_bridge/wifi_secrets.h
+
 # Keil µVision build output and generated reports
 Objects/
 Listings/

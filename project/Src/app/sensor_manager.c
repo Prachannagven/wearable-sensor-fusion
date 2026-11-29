@@ -69,6 +69,9 @@ void SensorManager_Init(SensorManager_t *s) {
         g_sensor_debug.gps = GPS_Init(&s->gps, &s->gps_uart, NULL, 0U);
     s->gps_ready = g_sensor_debug.gps == SENSOR_OK;
     if (s->gps_ready) NVIC_EnableIRQ(USART2_IRQn);
+    s->mag_status = g_sensor_debug.mag;
+    s->oled_status = g_sensor_debug.oled;
+    s->started_ms = GetTick_ms();
 }
 
 bool SensorManager_Imu(SensorManager_t *s, StateManager_t *state) {
@@ -83,7 +86,10 @@ bool SensorManager_Imu(SensorManager_t *s, StateManager_t *state) {
     state->state.imu_status = status;
     if (status != SENSOR_OK) return false;
     MPU_ParseRawToSI(&s->mpu, GetTick_ms());
-    if (s->mag.initialized) (void)AK8963_ReadSample(&s->mag);
+    if (s->mag.initialized) {
+        s->mag_status = AK8963_ReadSample(&s->mag);
+        if (s->mag_status == SENSOR_OK) s->mag_sample_seen = true;
+    }
     ++g_sensor_debug.imu_samples;
 #if APP_MODE == APP_MODE_FULL_SYSTEM
     StateManager_Imu(state, &s->mpu.data);
@@ -133,7 +139,9 @@ void SensorManager_Ppg(SensorManager_t *s, StateManager_t *state) {
     }
     if (status != SENSOR_OK) return;
     const uint32_t now = GetTick_ms();
-    if (!s->ppg_clock_valid || now - s->ppg_last_ms > 200U)
+    g_sensor_debug.ppg_ir = samples[count - 1U].ir;
+    g_sensor_debug.ppg_red = samples[count - 1U].red;
+    if (!s->ppg_clock_valid || now - s->ppg_last_ms > PPG_STREAM_STALE_MS)
         s->ppg_last_ms = now - APP_PPG_PERIOD_MS * count;
     for (uint8_t i = 0U; i < count; ++i) {
         uint32_t sample_ms = s->ppg_last_ms + APP_PPG_PERIOD_MS;
@@ -162,4 +170,36 @@ void SensorManager_Gps(SensorManager_t *s, StateManager_t *state, uint32_t now) 
                               now - s->gps.last_sentence_ms <= GPS_STALE_MS ? SENSOR_OK : SENSOR_ERR_NOT_READY;
     g_sensor_debug.gps_sentences = s->gps.sentences_parsed;
     g_sensor_debug.gps_checksum_errors = s->gps.checksum_errors;
+}
+
+static SensorHealth_t sensor_health(bool online, Sensor_Status_t status, bool has_reading) {
+    if (!online || (status != SENSOR_OK && status != SENSOR_BUSY && status != SENSOR_ERR_NOT_READY))
+        return SENSOR_HEALTH_FAULT;
+    return has_reading ? SENSOR_HEALTH_READY : SENSOR_HEALTH_WAITING;
+}
+
+void SensorManager_SetHealth(const SensorManager_t *s, SystemState_t *snapshot) {
+    const uint32_t now = snapshot->timestamp_ms;
+    const uint32_t uptime = now - s->started_ms;
+    const bool imu_data = s->mpu.data.valid && now - s->mpu.data.timestamp_ms <= IMU_STALE_MS;
+    const bool baro_recent = now - s->bmp.data.timestamp_ms <= BARO_STALE_MS;
+    const bool baro_data = s->bmp.data.valid && baro_recent;
+    const bool ppg_data = s->ppg_clock_valid && now - s->ppg_last_ms <= PPG_STREAM_STALE_MS;
+    const bool ppg_recovering = snapshot->ppg_status == SENSOR_ERR_NOT_READY &&
+                                now - s->ppg_last_ms <= PPG_STREAM_STALE_MS;
+    const bool gps_data = snapshot->gps_status == SENSOR_OK;
+    SensorHealth_t *health = snapshot->sensor_health;
+    health[SENSOR_SLOT_IMU] = sensor_health(s->imu_ready && (imu_data || uptime <= IMU_STALE_MS),
+                                          snapshot->imu_status, imu_data);
+    health[SENSOR_SLOT_MAG] = sensor_health(s->mag.initialized && health[SENSOR_SLOT_IMU] != SENSOR_HEALTH_FAULT,
+        s->mag_status, s->mag_sample_seen && now - s->mpu.data.mag_timestamp_ms <= MAG_STREAM_STALE_MS);
+    health[SENSOR_SLOT_BARO] = sensor_health(s->baro_ready &&
+        (baro_recent || snapshot->barometer_status == SENSOR_ERR_NOT_READY || uptime <= BARO_STALE_MS),
+                                           snapshot->barometer_status, baro_data);
+    health[SENSOR_SLOT_PPG] = sensor_health(s->ppg_ready &&
+        (ppg_data || ppg_recovering || uptime <= PPG_STREAM_STALE_MS),
+                                          snapshot->ppg_status, ppg_data && snapshot->heart_rate.valid);
+    health[SENSOR_SLOT_GPS] = sensor_health(s->gps_ready && (gps_data || uptime <= GPS_STALE_MS),
+                                          snapshot->gps_status, gps_data && snapshot->gps.fix_valid);
+    health[SENSOR_SLOT_OLED] = sensor_health(s->oled_ready, s->oled_status, s->oled_status == SENSOR_OK);
 }

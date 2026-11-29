@@ -11,8 +11,8 @@ static const char *activity_label(Activity_State_t state) {
     }
 }
 
-void DisplayManager_Render(OLED_Handle_t *oled, const SystemState_t *s) {
-    if (OLED_IsBusy(oled)) return;
+Sensor_Status_t DisplayManager_Render(OLED_Handle_t *oled, const SystemState_t *s) {
+    if (OLED_IsBusy(oled)) return SENSOR_BUSY;
     OLED_Clear(oled);
     OLED_DrawText(oled, 4U, 3U, "BPM", 2U);
     if (s->heart_rate.valid) OLED_DrawNumber(oled, 38U, 3U, s->heart_rate.bpm, 2U);
@@ -22,7 +22,7 @@ void DisplayManager_Render(OLED_Handle_t *oled, const SystemState_t *s) {
     OLED_DrawText(oled, 4U, 33U, activity_label(s->classification.activity), 2U);
     if (s->classification.fall_state == FALL_STATE_ALERT_ACTIVE)
         OLED_DrawText(oled, 4U, 49U, "FALL ALERT", 2U);
-    (void)OLED_BeginFlush(oled);
+    return OLED_BeginFlush(oled);
 }
 
 Sensor_Status_t DisplayManager_Service(OLED_Handle_t *oled) {

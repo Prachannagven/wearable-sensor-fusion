@@ -122,7 +122,8 @@ bool Telemetry_IsBusy(const Telemetry_Handle_t *telem) {
 const char *Telemetry_CsvHeader(void) {
     return "time_ms,activity,direction,fall,steps,cadence_spm,ax_g,ay_g,az_g,jerk_g_s,"
            "pitch_deg,roll_deg,yaw_deg,altitude_m,bpm,latitude,longitude,valid,errors,"
-           "possible_falls,confirmed_falls,rejected_falls,missed,ppg_lost,uart_lost,tx_dropped\r\n";
+           "possible_falls,confirmed_falls,rejected_falls,missed,ppg_lost,uart_lost,tx_dropped,"
+           "imu_health,mag_health,baro_health,ppg_health,gps_health,oled_health\r\n";
 }
 
 typedef struct {
@@ -209,6 +210,7 @@ int Telemetry_FormatCsv(char *line, size_t capacity, const SystemState_t *s) {
     csv_number(&w, s->ppg_overflows);
     csv_number(&w, s->uart_rx_errors);
     csv_number(&w, s->telemetry_drops);
+    for (unsigned i = 0U; i < SENSOR_SLOT_COUNT; ++i) csv_number(&w, s->sensor_health[i]);
     csv_char(&w, '\r');
     csv_char(&w, '\n');
     w.text[w.length < w.capacity ? w.length : w.capacity - 1U] = '\0';

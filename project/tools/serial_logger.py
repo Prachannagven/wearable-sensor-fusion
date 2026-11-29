@@ -5,11 +5,13 @@ import math
 import sys
 from pathlib import Path
 
-FIELDS = (
+BASE_FIELDS = (
     "time_ms activity direction fall steps cadence_spm ax_g ay_g az_g jerk_g_s "
     "pitch_deg roll_deg yaw_deg altitude_m bpm latitude longitude valid errors "
     "possible_falls confirmed_falls rejected_falls missed ppg_lost uart_lost tx_dropped"
 ).split()
+SENSOR_FIELDS = "imu_health mag_health baro_health ppg_health gps_health oled_health".split()
+FIELDS = BASE_FIELDS + SENSOR_FIELDS
 FLOAT_FIELDS = {
     "cadence_spm", "ax_g", "ay_g", "az_g", "jerk_g_s", "pitch_deg", "roll_deg",
     "yaw_deg", "altitude_m", "latitude", "longitude",
@@ -27,15 +29,19 @@ def parse_row(line):
         return None
     try:
         values = next(csv.reader([line], strict=True))
-        if len(values) != len(FIELDS):
+        if len(values) not in (len(BASE_FIELDS), len(FIELDS)):
             return None
         row = {}
         for key, value in zip(FIELDS, values):
+            if key in SENSOR_FIELDS and not value:
+                continue
             number = float(value) if key in FLOAT_FIELDS else int(value)
             if key in FLOAT_FIELDS:
                 if not math.isfinite(number):
                     return None
             elif not 0 <= number <= 0xFFFFFFFF:
+                return None
+            if key in SENSOR_FIELDS and number > 3:
                 return None
             row[key] = number
         if (row["activity"] > 5 or row["direction"] > 2 or row["fall"] > 3
@@ -52,7 +58,7 @@ def log(port, baud, output):
 
     alerts = False
     invalid = 0
-    with serial.Serial(port, baud, timeout=0.25) as uart, output.open(
+    with serial.serial_for_url(port, baud, timeout=0.25) as uart, output.open(
             "x", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, FIELDS)
         writer.writeheader()
@@ -78,13 +84,13 @@ def log(port, baud, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("port", help="Serial port, for example COM5 or /dev/ttyUSB0")
+    parser.add_argument("port", help="Serial port (COM8) or ESP bridge (socket://HOST:3333)")
     parser.add_argument("output", type=Path, help="New CSV file")
     parser.add_argument("--baud", type=int, default=115200)
     args = parser.parse_args()
     try:
         log(args.port, args.baud, args.output)
-    except (ImportError, OSError) as error:
+    except (ImportError, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 
 

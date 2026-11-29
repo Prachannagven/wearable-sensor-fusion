@@ -85,6 +85,7 @@ typedef struct {
     uint8_t           init_step;   /* last MAX_Init step reached: 0=ID 1=reset 2=FIFO 3=ADC 4=rate 5=pw 6=LED 7=clrFIFO 8=mode 9=OK */
     volatile bool     dma_busy;
     volatile bool     data_ready;
+    bool              fifo_clear_pending;
     uint32_t fifo_overflows; /* Observed FIFO loss events. */
 } MAX3010X_Handle_t;
 

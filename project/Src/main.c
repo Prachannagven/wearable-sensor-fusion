@@ -76,9 +76,10 @@ static void console_write(const char *buffer, int length, size_t capacity) {
 
 #if APP_MODE == APP_MODE_SENSOR_TEST
 static void report_sensors(void) {
-    char line[240];
+    char line[320];
     const int n = snprintf(line, sizeof(line),
-        "clock=%d MPU=%02X/%d AK=%02X/%d BMP=%02X/%d MAX=%02X/%d OLED=%d GPS=%d NMEA=%lu bad=%lu imu=%lu bmp=%lu ppg=%lu\r\n",
+        "clock=%d MPU=%02X/%d AK=%02X/%d BMP=%02X/%d MAX=%02X/%d OLED=%d GPS=%d NMEA=%lu bad=%lu imu=%lu bmp=%lu ppg=%lu "
+        "ppg_status=%d ppg_lost=%lu ir=%lu red=%lu contact=%u\r\n",
         (int)g_clock_status, (unsigned)g_sensor_debug.mpu_id, (int)g_sensor_debug.mpu,
         (unsigned)g_sensor_debug.mag_id, (int)g_sensor_debug.mag,
         (unsigned)g_sensor_debug.bmp_id, (int)g_sensor_debug.bmp,
@@ -86,7 +87,9 @@ static void report_sensors(void) {
         (int)g_sensor_debug.oled, (int)state.state.gps_status,
         (unsigned long)g_sensor_debug.gps_sentences, (unsigned long)g_sensor_debug.gps_checksum_errors,
         (unsigned long)g_sensor_debug.imu_samples, (unsigned long)g_sensor_debug.baro_samples,
-        (unsigned long)g_sensor_debug.ppg_samples);
+        (unsigned long)g_sensor_debug.ppg_samples, (int)state.state.ppg_status,
+        (unsigned long)sensors.max.fifo_overflows, (unsigned long)g_sensor_debug.ppg_ir,
+        (unsigned long)g_sensor_debug.ppg_red, (unsigned)sensors.max.finger_detected);
     console_write(line, n, sizeof(line));
 }
 #else
@@ -177,16 +180,21 @@ int main(void) {
                                           features.missed + activity.missed + telemetry.missed + display.missed;
             state.state.uart_rx_errors = console.rx_errors + console.rx_dropped +
                                           sensors.gps_uart.rx_errors + sensors.gps_uart.rx_dropped;
-            const SystemState_t snapshot = StateManager_Snapshot(&state, now);
+            SystemState_t snapshot = StateManager_Snapshot(&state, now);
+            SensorManager_SetHealth(&sensors, &snapshot);
             const int length = Telemetry_FormatCsv(line, sizeof(line), &snapshot);
             console_write(line, length, sizeof(line));
         }
         if (sensors.oled_ready && Scheduler_Due(&display, now)) {
             const SystemState_t snapshot = StateManager_Snapshot(&state, now);
-            DisplayManager_Render(&sensors.oled, &snapshot);
+            const Sensor_Status_t status = DisplayManager_Render(&sensors.oled, &snapshot);
+            if (status != SENSOR_OK && status != SENSOR_BUSY) sensors.oled_status = status;
         }
 #endif
-        if (sensors.oled_ready) (void)DisplayManager_Service(&sensors.oled);
+        if (sensors.oled_ready && OLED_IsBusy(&sensors.oled)) {
+            const Sensor_Status_t status = DisplayManager_Service(&sensors.oled);
+            if (!OLED_IsBusy(&sensors.oled)) sensors.oled_status = status;
+        }
         __WFI();
     }
 }
